@@ -51,7 +51,9 @@ Steps 1 to 10 are done; their records (what was planned, decided, built and meas
   - Claude's candidates (2026-11-21), most new code first: `src/storage` (step 9: saving, kept saves, outside changes and `--watch`, the recovery copy, the keys, all written in two days); `EditSync` (structure, mix and tempo sync, the audio callback lock); the drum sampler and `KitLibrary`; the API handler and `hocket-mcp`'s bridge; `tools/acceptance` (its newer checks are only tested by running it).
 - **Area 1 of 4: saving and files** (2026-11-21 to 24): fixed and merged (PR #1). Its findings, fixes and the review's: `docs/history/milestone-1.md`.
 - **Area 2 of 4: the engine** (2026-11-25 to 2026-12-04): fixed, the gate added (Lee's calls on the PR), reviewed in a fresh session, the review's findings fixed, and merged (PR #2). Its findings, fixes and the review's: `docs/history/milestone-1.md`.
-- **Areas 3 and 4** to come, each in a fresh session as above. The candidates left: the API handler and `hocket-mcp`'s bridge; `tools/acceptance` (its newer checks are only tested by running it).
+- **Areas 3 and 4** (Lee, 2026-12-04), each in a fresh session as above:
+  - **Area 3 of 4: the format and the command bus** (`src/core`): the readers and writers, units, commands, undo and redo, transactions, gestures, drum maps and kit assignment, `patch_clip`.
+  - **Area 4 of 4: the API and the tools:** the API handler, the tools, `hocket-mcp`'s bridge, and `tools/acceptance` (its newer checks are only tested by running it).
 
 **11. Demo song, acceptance run, SPEC updates**
 - The acceptance check itself: starting from `--new`, Claude builds a song with drums while Lee listens. It's saved as `examples/m1-demo`.
