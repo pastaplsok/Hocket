@@ -250,6 +250,26 @@ namespace hocket::engine
         std::function<void (const std::string&)> notify;
         std::function<void (const std::string&)> syncFault; // for tests
 
+        // Whether the last try at bringing the Edit in line with the model
+        // threw: said once, until a try succeeds.
+        bool failing = false;
+
+        // Runs `work`, which brings the Edit in line with the model. Nothing
+        // it throws gets past this (Tracktion out of memory, say), so a
+        // change is never dropped and a timer never ends the process: every
+        // track and clip the Edit or the model has is marked waiting, so a
+        // later pass brings whatever was left half done back in line; it's
+        // said once (setNotices); and the gate's timer tries again. Each place
+        // the bus, the transport or a timer calls in brings changes in
+        // through this.
+        template <typename Work>
+        void bringInLine (Work&& work);
+        void failedToBringIn (const std::string& why);
+
+        // Keeps the gate's timer going while anything waits, at the pace it
+        // should look, and stops it when nothing does.
+        void scheduleGate();
+
         using HeldByClip = std::map<std::string, std::vector<HeldNote>, std::less<>>;
 
         // Adds to `held`, and to `taken`, the notes in the Edit's clips (or

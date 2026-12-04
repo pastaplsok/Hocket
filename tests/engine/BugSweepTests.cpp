@@ -804,7 +804,7 @@ TEST_CASE ("review 2: after the device has played no blocks for a while, a stop,
 // the gate's timer nothing caught it. Nothing thrown may end the process or
 // drop a change: what was waiting still waits, it's said once, and a later
 // pass brings the Edit back in line with the model.
-TEST_CASE ("review 3: a change that can't be brought in is said once, still waits, and is brought in on a later pass" * doctest::should_fail())
+TEST_CASE ("review 3: a change that can't be brought in is said once, still waits, and is brought in on a later pass")
 {
     constexpr int g3 = 55;
     commands::CommandBus bus (makeProject ({
@@ -852,7 +852,9 @@ TEST_CASE ("review 3: a change that can't be brought in is said once, still wait
             runMessages (5);
         }
 
-        CHECK (faults >= 2); // tried, and tried again
+        // It tries again every 0.1 s.
+        runMessages (250);
+        CHECK (faults >= 2);
         CHECK (sync.changesWaiting());
         REQUIRE (notices.size() == 1);
         CHECK (notices.front().find ("Tracktion ran out of memory (a test)") != std::string::npos);
@@ -860,17 +862,25 @@ TEST_CASE ("review 3: a change that can't be brought in is said once, still wait
 
     SUBCASE ("while stopped, from the command")
     {
+        REQUIRE (bus.execute (commands::WriteClip { "clp-bass", "@length 2bar\n" }, claude).ok);
+        REQUIRE (bus.execute (commands::WriteClip { "clp-lead", "@length 2bar\n" }, claude).ok);
+        CHECK (notices.empty());
         const auto result = bus.execute (commands::WriteClip { "clp-pad", "@length 2bar\n" }, claude);
         CHECK (result.ok);
         CHECK (faults == 1);
         CHECK (sync.changesWaiting());
-        runMessages (50);
+        runMessages (250);
+        CHECK (faults >= 2);
         CHECK (notices.size() == 1);
+
+        // Play carries on, though what's waiting still can't come in.
         REQUIRE (timedPlay (bus, lee).ok);
+        CHECK (bus.isPlaying() == true);
     }
 
-    // It can again: the next pass brings the Edit back in line.
+    // It can again: the next try, within 0.1 s, brings the Edit back in line.
     failing = false;
+    runMessages (150);
     letChangesIn (device, sync);
     letEditSettle (device, sync);
     checkEditMatches (sync, bus);

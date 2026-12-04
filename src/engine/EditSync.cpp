@@ -132,6 +132,10 @@ namespace
     // How often, while anything waits for a block to play, EditSync looks
     // whether one has (catchUp).
     constexpr int gateIntervalMs = 1;
+
+    // How long after bringing changes in has thrown it tries again
+    // (EditSync::bringInLine).
+    constexpr int retryIntervalMs = 100;
 }
 
 //==============================================================================
@@ -339,50 +343,55 @@ void EditSync::updateLoop (Outside outside)
     HeldByClip taken;
     std::vector<commands::TickRange> wrappedStretches;
 
+    //
+    // Should bringing changes in throw, the wrap is made all the same.
     if (wrap && isPlaying() && ! loop.contains (playHead->getPosition()))
     {
-        const auto changing = waiting.any();
-        bringWaitingIn (false);
-
-        const auto now = playHead->getPosition();
-        const auto soon = now + static_cast<std::int64_t> (aheadSeconds * sampleRate);
-        const auto ticks = [this, sampleRate] (std::int64_t a, std::int64_t b) { return commands::TickRange { ticksAt (a, sampleRate), ticksAt (b, sampleRate) }; };
-
-        // Each stretch the playhead may be in that's outside the loop, wrapped into it.
-        const auto holdIn = [&] (commands::TickRange stretch)
+        bringInLine ([&]
         {
-            holdNotesSounding (stretch, taken);
-            wrappedStretches.push_back (stretch);
-        };
+            const auto changing = waiting.any();
+            bringWaitingIn (false);
 
-        const auto holdWhereWrapped = [&] (std::int64_t from, std::int64_t to)
-        {
-            if (to - from >= loopLength)
-                return holdIn (ticks (loop.getStart(), loop.getEnd()));
+            const auto now = playHead->getPosition();
+            const auto soon = now + static_cast<std::int64_t> (aheadSeconds * sampleRate);
+            const auto ticks = [this, sampleRate] (std::int64_t a, std::int64_t b) { return commands::TickRange { ticksAt (a, sampleRate), ticksAt (b, sampleRate) }; };
 
-            const auto a = wrapOf (from);
-            const auto b = wrapOf (to);
+            // Each stretch the playhead may be in that's outside the loop, wrapped into it.
+            const auto holdIn = [&] (commands::TickRange stretch)
+            {
+                holdNotesSounding (stretch, taken);
+                wrappedStretches.push_back (stretch);
+            };
 
-            if (a <= b)
-                return holdIn (ticks (a, b));
+            const auto holdWhereWrapped = [&] (std::int64_t from, std::int64_t to)
+            {
+                if (to - from >= loopLength)
+                    return holdIn (ticks (loop.getStart(), loop.getEnd()));
 
-            holdIn (ticks (a, loop.getEnd()));
-            holdIn (ticks (loop.getStart(), b));
-        };
+                const auto a = wrapOf (from);
+                const auto b = wrapOf (to);
 
-        if (now < loop.getStart())
-            holdWhereWrapped (now, std::min (soon, loop.getStart() - 1));
+                if (a <= b)
+                    return holdIn (ticks (a, b));
 
-        if (soon >= loop.getEnd())
-            holdWhereWrapped (std::max (now, loop.getEnd()), soon);
+                holdIn (ticks (a, loop.getEnd()));
+                holdIn (ticks (loop.getStart(), b));
+            };
 
-        // Out of the graph before the wrap, with what was waiting.
-        if (! taken.empty())
-            for (const auto& [clipId, notes] : taken)
-                syncClip (clipId);
+            if (now < loop.getStart())
+                holdWhereWrapped (now, std::min (soon, loop.getStart() - 1));
 
-        if (changing || ! taken.empty())
-            build();
+            if (soon >= loop.getEnd())
+                holdWhereWrapped (std::max (now, loop.getEnd()), soon);
+
+            // Out of the graph before the wrap, with what was waiting.
+            if (! taken.empty())
+                for (const auto& [clipId, notes] : taken)
+                    syncClip (clipId);
+
+            if (changing || ! taken.empty())
+                build();
+        });
     }
 
     std::int64_t place = 0;
@@ -474,11 +483,15 @@ void EditSync::updateLoop (Outside outside)
             heldStretches.push_back ({ landed, landed });
 
         const auto changing = ! notThere.empty() || waiting.any();
-        releaseHeldNotes (notThere);
-        bringWaitingIn();
 
-        if (changing)
-            build();
+        bringInLine ([&]
+        {
+            releaseHeldNotes (notThere);
+            bringWaitingIn();
+
+            if (changing)
+                build();
+        });
     }
     else if (! taken.empty())
     {
@@ -1019,9 +1032,9 @@ void EditSync::catchUp()
     if (! isPlaying())
     {
         if (waiting.any() || ! held.empty() || ! ending.empty())
-            settleStopped();
+            bringInLine ([this] { settleStopped(); });
 
-        gateTimer.stopTimer();
+        scheduleGate();
         return;
     }
 
@@ -1032,24 +1045,84 @@ void EditSync::catchUp()
 
     if (settling || (waiting.any() && mayBuild()))
     {
-        if (settling)
-            settle();
+        bringInLine ([this, settling]
+        {
+            if (settling)
+                settle();
 
-        bringWaitingIn();
-        build();
+            bringWaitingIn();
+            build();
+        });
     }
 
     // Changes the gate holds back, and notes held and clips emptied by the
     // graph just built, which settle once it has played.
-    if (waiting.any() || ! held.empty() || ! ending.empty())
-    {
-        if (! gateTimer.isTimerRunning())
-            gateTimer.startTimer (gateIntervalMs);
-    }
-    else
+    scheduleGate();
+}
+
+void EditSync::scheduleGate()
+{
+    if (! waiting.any() && held.empty() && ending.empty())
     {
         gateTimer.stopTimer();
+        return;
     }
+
+    // After a throw, it waits a little before trying again.
+    const auto interval = failing ? retryIntervalMs : gateIntervalMs;
+
+    if (! gateTimer.isTimerRunning() || gateTimer.getTimerInterval() != interval)
+        gateTimer.startTimer (interval);
+}
+
+template <typename Work>
+void EditSync::bringInLine (Work&& work)
+{
+    try
+    {
+        work();
+        failing = false;
+        return;
+    }
+    catch (const std::exception& error)
+    {
+        failedToBringIn (error.what());
+    }
+    catch (...)
+    {
+        failedToBringIn ("an exception that isn't a std::exception");
+    }
+}
+
+void EditSync::failedToBringIn (const std::string& why)
+{
+    // Whatever it left half done, a later pass brings every track and clip
+    // the Edit or the model has, the tempo and the clips' ends back in line
+    // with the model, which has every change.
+    for (const auto& track : bus.project().tracks)
+    {
+        waiting.tracks.insert (track.id);
+
+        for (const auto& clip : track.clips)
+            waiting.clips.insert (clip.id);
+    }
+
+    for (const auto& [trackId, track] : tracks)
+        waiting.tracks.insert (trackId);
+
+    for (const auto& [clipId, clip] : clips)
+        waiting.clips.insert (clipId);
+
+    waiting.tempo = true;
+    waiting.clipsEnd = true;
+
+    // Once, not at every try.
+    if (! failing && notify)
+        notify ("Couldn't bring a change into what plays: " + why + ". The project has it, and Hocket tries again every "
+                + juce::String (retryIntervalMs / 1000.0).toStdString() + " s until what plays matches it.");
+
+    failing = true;
+    scheduleGate();
 }
 
 void EditSync::bringWaitingIn (bool tempo)
@@ -1089,9 +1162,13 @@ void EditSync::bringWaitingIn (bool tempo)
 void EditSync::settle()
 {
     // Emptied, and played so, they have no notes to end: the graph without
-    // them loses nothing.
-    for (const auto& clip : std::exchange (ending, {}))
-        clip->removeFromParent();
+    // them loses nothing. Each is forgotten once it's out, so one that throws
+    // is still here to take out.
+    while (! ending.empty())
+    {
+        ending.back()->removeFromParent();
+        ending.pop_back();
+    }
 
     // The graph has the clips they're in, so they wait for their starts.
     releaseHeldNotes (HeldByClip (held));
@@ -1103,7 +1180,6 @@ void EditSync::settleStopped()
     settle();
     bringWaitingIn();
     build();
-    gateTimer.stopTimer();
 }
 
 void EditSync::build()
@@ -1176,24 +1252,28 @@ void EditSync::play()
     // waiting goes in: the jump ends every note the graph has sounding, so
     // this graph may be built over one that hasn't played (the gate).
     // Stopped, the emptied clips go too; playing, they wait for a block to
-    // have played (settle).
-    if (wasPlaying)
-        releaseHeldNotes (HeldByClip (held));
-    else
-        settle();
+    // have played (settle). Should that throw, it plays all the same, and the
+    // gate's timer tries again.
+    //
+    // A loop region played once: its end is followed by more of the song,
+    // which mustn't be heard while the stop comes. Before play, which starts
+    // with the graph Tracktion has.
+    bringInLine ([this, wasPlaying]
+    {
+        if (wasPlaying)
+            releaseHeldNotes (HeldByClip (held));
+        else
+            settle();
 
-    bringWaitingIn();
+        bringWaitingIn();
+        setClipsEnd (playOnceEnd());
+        build();
+    });
 
     // A saved change to a user kit in use is heard from now, once it has
     // loaded, without waiting for the library's next look (SPEC §8.4).
     if (kitLibrary != nullptr)
         kitLibrary->checkForChanges();
-
-    // A loop region played once: its end is followed by more of the song,
-    // which mustn't be heard while the stop comes. Before play, which starts
-    // with the graph Tracktion has.
-    setClipsEnd (playOnceEnd());
-    build();
 
     // At the tempo just brought in, if it was waiting.
     const auto start = timeOf (commands::startPosition (bus.project(), settings));
@@ -1238,7 +1318,8 @@ void EditSync::stop()
 
     // Stopped first, so the clips past the region's end, notes held back,
     // and what's waiting come back unheard.
-    settleStopped();
+    bringInLine ([this] { settleStopped(); });
+    scheduleGate();
 }
 
 bool EditSync::isPlaying() const
@@ -1284,12 +1365,15 @@ void EditSync::jumpTo (notes::Ticks position)
     // graph may be built over one that hasn't played (the gate), and what's
     // waiting goes in with it. Emptied clips wait for a block to have played
     // (settle). The bus has put the playhead inside what plays, so the loop
-    // doesn't clamp it.
+    // doesn't clamp it. Should bringing them in throw, it jumps all the same.
     if (waiting.any() || ! held.empty())
     {
-        bringWaitingIn();
-        releaseHeldNotes (HeldByClip (held));
-        build();
+        bringInLine ([this]
+        {
+            bringWaitingIn();
+            releaseHeldNotes (HeldByClip (held));
+            build();
+        });
     }
 
     playHead->setPosition (tracktion::toSamples (timeOf (position), sampleRate));
@@ -1428,7 +1512,8 @@ void EditSync::timerCallback()
     if (! transport.isPlaying())
     {
         stopTimer();
-        settleStopped();
+        bringInLine ([this] { settleStopped(); });
+        scheduleGate();
         return;
     }
 
@@ -1454,6 +1539,7 @@ void EditSync::timerCallback()
     stopTimer();
     playRequested = false;
     transport.stop (false, false);
-    settleStopped();
+    bringInLine ([this] { settleStopped(); });
+    scheduleGate();
 }
 }

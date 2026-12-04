@@ -738,6 +738,7 @@ namespace
 
         const auto loadStarted = std::chrono::steady_clock::now();
         hocket::engine::EditSync sync (engine, bus, &kitLibrary);
+        sync.setNotices ([] (const std::string& notice) { std::cerr << notice << std::endl; });
 
         while (! kitLibrary.waitUntilIdle (std::chrono::milliseconds (20)))
             if (stoppedBeforePlaying (", while the kits were loading"))
