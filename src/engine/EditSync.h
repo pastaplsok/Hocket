@@ -130,9 +130,9 @@ namespace hocket::engine
         void setNotices (std::function<void (const std::string&)> notices) { notify = std::move (notices); }
 
         // While playing: how long the device has gone without playing a block,
-        // once that's long enough to say audio isn't reaching it (about 2 s);
-        // none otherwise.
-        std::optional<double> audioStalledFor() const override { return {}; }
+        // once that's long enough to say audio isn't reaching it (2 s); none
+        // otherwise. --play says so, and the transport's status.
+        std::optional<double> audioStalledFor() const override;
 
         // How often the gate's timer looks whether changes may go in, in
         // milliseconds; 0 when it isn't running. For tests.
@@ -195,7 +195,12 @@ namespace hocket::engine
         {
         public:
             explicit ProgressTimer (EditSync& owner) : sync (owner) {}
-            void timerCallback() override { sync.sampleProgress(); }
+
+            void timerCallback() override
+            {
+                sync.sampleProgress();
+                sync.lookForBlocks();
+            }
 
         private:
             EditSync& sync;
@@ -269,6 +274,25 @@ namespace hocket::engine
         // Keeps the gate's timer going while anything waits, at the pace it
         // should look, and stops it when nothing does.
         void scheduleGate();
+
+        // The device's blocks, as the playhead's reference range counts them:
+        // where the last one seen started, and when it was first seen; a
+        // start of -1 before one has been.
+        struct BlocksSeen
+        {
+            std::int64_t start = -1;
+            std::chrono::steady_clock::time_point at {};
+        };
+
+        BlocksSeen blocksSeen;
+
+        // Notes a block that has started since the last look: at each look
+        // of the gate's timer, and of the progress timer while playing.
+        void lookForBlocks();
+
+        // While playing: how long since the last block seen started, when no
+        // other has since; zero otherwise.
+        std::chrono::steady_clock::duration withoutBlocks() const;
 
         using HeldByClip = std::map<std::string, std::vector<HeldNote>, std::less<>>;
 

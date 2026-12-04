@@ -411,7 +411,18 @@ namespace
                         + position (project, range.end) + (settings.looping ? ", on a loop" : ", once (loop is off)");
 
         if (*playing)
-            return "Transport: playing " + what + "; the playhead is at " + position (project, bus.currentTransport()->playheadPosition()) + ".";
+        {
+            const auto* transport = bus.currentTransport();
+            auto text = "Transport: playing " + what + "; the playhead is at " + position (project, transport->playheadPosition()) + ".";
+
+            // The device has stopped asking for audio, though the transport plays (SPEC §6.4).
+            if (const auto stalled = transport->audioStalledFor())
+                text += " But audio isn't reaching the device: it has asked for none in " + playedTimeText (*stalled)
+                      + " (unplugged, or its driver stopped?), so nothing is heard and the playhead isn't moving. Changes are kept, and play "
+                        "once it asks again; a stop and play may get it going.";
+
+            return text;
+        }
 
         return "Transport: stopped. Play plays " + what + ", from " + position (project, commands::startPosition (project, settings)) + ".";
     }

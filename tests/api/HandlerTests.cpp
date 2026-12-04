@@ -1009,10 +1009,12 @@ namespace
         void jumpTo (notes::Ticks position) override { playhead = position; }
         void loopChanged() override {}
         commands::PlayProgress playProgress() const override { return progress; }
+        std::optional<double> audioStalledFor() const override { return stalled; }
 
         bool playing = false;
         notes::Ticks playhead = 0;
         commands::PlayProgress progress;
+        std::optional<double> stalled;
     };
 
     struct ToolMeter final : commands::OutputMeter
@@ -1196,6 +1198,31 @@ TEST_CASE ("transport: settings in order, its state with no arguments, and the o
     CHECK (client.text ("transport", { { "loop_region", "whole song" } }).starts_with ("loop region cleared, was 2.1 to 3.1"));
 
     fixture.bus.setOutputMeter (nullptr);
+    fixture.bus.setTransport (nullptr);
+}
+
+// PR #2's review, finding 2: playing, but the device has asked for no audio
+// in a while (EditSync::audioStalledFor).
+TEST_CASE ("review 2: transport says when audio isn't reaching the device while it plays")
+{
+    Fixture fixture;
+    auto client = fixture.connectAs ("session-1");
+    ToolTransport transport;
+    fixture.bus.setTransport (&transport);
+    REQUIRE (client.text ("transport", { { "action", "play" } }).starts_with ("playing"));
+
+    transport.playhead = 960;
+    CHECK (client.text ("transport") == "Transport: playing the whole song, 1.1 to 3.1, on a loop; the playhead is at 1.2.\n"
+                                        "Output: nothing has played since Hocket started.");
+
+    transport.stalled = 3.4;
+    const auto text = client.text ("transport");
+    CHECK (text == "Transport: playing the whole song, 1.1 to 3.1, on a loop; the playhead is at 1.2. But audio isn't reaching the device: it has "
+                   "asked for none in 3 s (unplugged, or its driver stopped?), so nothing is heard and the playhead isn't moving. Changes are kept, "
+                   "and play once it asks again; a stop and play may get it going.\n"
+                   "Output: nothing has played since Hocket started.");
+    CHECK (contains (client.text ("get_project_overview"), "But audio isn't reaching the device: it has asked for none in 3 s"));
+
     fixture.bus.setTransport (nullptr);
 }
 

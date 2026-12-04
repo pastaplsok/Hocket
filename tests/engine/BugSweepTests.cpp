@@ -677,15 +677,17 @@ namespace
             REQUIRE (sync.changesWaiting());
         }
 
-        // Blocks again, until the change waiting is in.
-        int playUntilIn()
+        // Blocks again, until the change waiting is in, running the message
+        // loop for `waitMs` after each: while no blocks came, the gate's
+        // timer looked only every 50 ms.
+        int playUntilIn (int waitMs)
         {
             int blocks = 0;
 
             for (; sync.changesWaiting() && blocks < 40; ++blocks)
             {
                 device.play (blockSize);
-                runMessages (2);
+                runMessages (waitMs);
             }
 
             return blocks;
@@ -706,7 +708,7 @@ namespace
     };
 }
 
-TEST_CASE ("review 2: while the device plays no blocks, changes wait, the gate looks less often, and after 2 s the transport says audio isn't reaching the device" * doctest::should_fail())
+TEST_CASE ("review 2: while the device plays no blocks, changes wait, the gate looks less often, and after 2 s the transport says audio isn't reaching the device")
 {
     Stalled s;
 
@@ -726,7 +728,7 @@ TEST_CASE ("review 2: while the device plays no blocks, changes wait, the gate l
     CHECK (*stalled < 3.0);
 
     // Blocks again: the change goes in within two, and a look, and it's over.
-    const auto blocks = s.playUntilIn();
+    const auto blocks = s.playUntilIn (60);
     CHECK (blocks <= 3);
     CHECK_FALSE (s.sync.audioStalledFor().has_value());
     letEditSettle (s.device, s.sync);
@@ -761,7 +763,7 @@ TEST_CASE ("review 2: after the device has played no blocks for a while, a stop,
         const auto result = s.bus.execute (commands::Play {}, lee);
         CHECK (result.message == "already playing");
         CHECK (s.sync.changesWaiting());
-        CHECK (s.playUntilIn() <= 3);
+        CHECK (s.playUntilIn (60) <= 3);
     }
 
     SUBCASE ("the device restarting, with new settings: Tracktion stops the transport")

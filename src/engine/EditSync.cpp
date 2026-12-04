@@ -136,6 +136,14 @@ namespace
     // How long after bringing changes in has thrown it tries again
     // (EditSync::bringInLine).
     constexpr int retryIntervalMs = 100;
+
+    // While playing, no block for this long (or four blocks' length, if
+    // that's longer) means none are coming for now, so the gate looks this
+    // often (scheduleGate); and none for stallSeconds means audio isn't
+    // reaching the device (audioStalledFor).
+    constexpr auto noBlocksAfter = std::chrono::milliseconds (100);
+    constexpr int noBlocksGateIntervalMs = 50;
+    constexpr double stallSeconds = 2.0;
 }
 
 //==============================================================================
@@ -1028,6 +1036,8 @@ int EditSync::blockSize() const
 //==============================================================================
 void EditSync::catchUp()
 {
+    lookForBlocks();
+
     // Stopped, nothing plays the graph: everything goes in at once.
     if (! isPlaying())
     {
@@ -1068,11 +1078,46 @@ void EditSync::scheduleGate()
         return;
     }
 
-    // After a throw, it waits a little before trying again.
-    const auto interval = failing ? retryIntervalMs : gateIntervalMs;
+    // After a throw, it waits a little before trying again. While no blocks
+    // come (the device stopped asking for audio, though the transport plays),
+    // the gate stays shut: only blocks coming again, a stop or a seek can let
+    // changes in, so it looks less often.
+    const auto [playHead, sampleRate] = currentPlayHead();
+    const auto fourBlocks = std::chrono::duration<double> (sampleRate > 0.0 ? 4.0 * blockSize() / sampleRate : 0.0);
+    const auto noneComing = withoutBlocks() > std::max<std::chrono::duration<double>> (noBlocksAfter, fourBlocks);
+    const auto interval = failing ? retryIntervalMs : noneComing ? noBlocksGateIntervalMs : gateIntervalMs;
 
     if (! gateTimer.isTimerRunning() || gateTimer.getTimerInterval() != interval)
         gateTimer.startTimer (interval);
+}
+
+void EditSync::lookForBlocks()
+{
+    const auto [playHead, sampleRate] = currentPlayHead();
+    const auto start = playHead != nullptr ? playHead->getReferenceSampleRange().getStart() : -1;
+
+    if (start != blocksSeen.start)
+        blocksSeen = { start, std::chrono::steady_clock::now() };
+}
+
+std::chrono::steady_clock::duration EditSync::withoutBlocks() const
+{
+    const auto [playHead, sampleRate] = currentPlayHead();
+
+    if (playHead == nullptr || ! isPlaying() || blocksSeen.start < 0 || playHead->getReferenceSampleRange().getStart() != blocksSeen.start)
+        return {};
+
+    return std::chrono::steady_clock::now() - blocksSeen.at;
+}
+
+std::optional<double> EditSync::audioStalledFor() const
+{
+    const auto seconds = std::chrono::duration<double> (withoutBlocks()).count();
+
+    if (seconds < stallSeconds)
+        return {};
+
+    return seconds;
 }
 
 template <typename Work>
@@ -1297,6 +1342,7 @@ void EditSync::play()
     // What plays from here is counted from here (SPEC §6.4).
     const auto now = std::chrono::steady_clock::now();
     progress = { true, true, now, now };
+    blocksSeen = {}; // counted from the first look after this
     takeProgressBaseline();
 
     // Tracktion may place the playhead at the start only once play has
