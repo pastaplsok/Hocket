@@ -26,10 +26,18 @@
 // (several requests in one audio block). So every graph EditSync has Tracktion
 // build during playback waits for the last to play, but for a jump's (a seek,
 // a play, a wrap), and those after one before a block has played: the jump's
-// block ends every note the graph has sounding, so nothing is lost, and what's
-// waiting goes in with the jump. EditSync builds the graph itself (build), at
-// once, after each change it makes to the Edit, so Tracktion's own timer never
-// builds over one.
+// block sends every plugin all-notes-off (Tracktion's PluginNode), whichever
+// graph plays it, so nothing is lost, and what's waiting goes in with the
+// jump. (A clip's players do share its sounding notes across graphs, but that
+// isn't what covers it: a clip more than 8 beats behind the playhead isn't run
+// at all.) EditSync builds the graph itself (build), at once, after each change
+// it makes to the Edit, so Tracktion's own timer doesn't build over one for
+// those. Tracktion still builds by itself, with no stop or jump, when a MIDI
+// input or output device changes: outside the gate, and rare.
+//
+// While the device plays no blocks, the gate stays shut and looks less often,
+// and audioStalledFor says so after 2 s. What's thrown while bringing changes
+// in is caught, and they're brought in again (bringInLine).
 //
 // A note sounds only when the playhead reaches its start (SPEC §3.3), but
 // Tracktion's players strike the notes a clip has sounding where the playhead
