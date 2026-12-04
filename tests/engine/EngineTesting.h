@@ -307,6 +307,20 @@ namespace hocket::testing
     // not asked of EditSync, so it can't hide a mismatch.
     void checkEditMatches (engine::EditSync&, const commands::CommandBus&);
 
+    // What the app's message loop does after a change during playback, in a
+    // test that plays the device itself: EditSync puts back the notes it held
+    // back and takes out the clips it emptied, once a block has played so
+    // (EditSync::heldNotes, endingClips). Plays three blocks, running the
+    // message loop after the first and the third.
+    void letEditSettle (FakeAudioDevice&, engine::EditSync&);
+
+    // What the app's message loop does while EditSync holds changes back
+    // during playback (its gate: they wait for the graph Tracktion last
+    // built to play a block, SPEC §3.3), in a test that plays the device
+    // itself: plays a block and runs the message loop until none wait, and
+    // returns the samples played; none when nothing waits.
+    int letChangesIn (FakeAudioDevice&, engine::EditSync&);
+
     // The notes the synth is left holding after these events, by JUCE's rules:
     // a note-on for a note already on retriggers it, and a note-off for one
     // that's off is ignored.
@@ -348,4 +362,41 @@ namespace hocket::testing
 
         return text;
     }
+
+    //==============================================================================
+    // The stuck-note check (SPEC §3.3; PR #2's review): a MidiRecorder first
+    // on every track of the Edit, and no note left on that the model doesn't
+    // have sounding where the playhead is. Tracks come and go with commands,
+    // so the recorders are put back at points where nothing waits (place).
+    class StuckNotes
+    {
+    public:
+        // Puts a recorder first on each track that hasn't one there (a device
+        // put ahead of one would be heard through instead, so it's replaced).
+        // When that changes the Edit, it plays two blocks first, so the graph
+        // EditSync last built has played, has Tracktion build the new one,
+        // and plays two more, so EditSync's next build finds it played too.
+        // Call it with nothing waiting (letChangesIn).
+        void place (FakeAudioDevice&, engine::EditSync&);
+
+        // A line for each note a recorder heard left on that its track in the
+        // model doesn't have sounding within three blocks of the playhead,
+        // with its history; empty when there are none, and while stopped. A
+        // note held back, or waiting for its start, may be off.
+        std::string check (engine::EditSync&, const commands::CommandBus&);
+
+        int tracksChecked = 0; // with a recorder first on them
+        int notesSounding = 0; // left on, and sounding in the model: what a check had to tell apart
+
+    private:
+        struct Entry
+        {
+            tracktion::AudioTrack::Ptr track;
+            tracktion::Plugin::Ptr recorder;
+        };
+
+        std::vector<Entry> recorders;
+
+        MidiRecorder* firstOn (tracktion::AudioTrack&) const;
+    };
 }

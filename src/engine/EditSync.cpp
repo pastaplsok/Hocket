@@ -105,8 +105,10 @@ namespace
         target.setPosition ({ target.edit.tempoSequence.toTime (clipBeats (project, clip, endBy)) });
     }
 
-    // Makes the Tracktion clip match the model's: position, length and notes.
-    void writeClip (tracktion::MidiClip& target, const project::Project& project, const project::Clip& clip, std::optional<notes::Ticks> endBy)
+    // Makes the Tracktion clip match the model's: position, length and notes,
+    // but for those `held` (EditSync::heldNotes).
+    void writeClip (tracktion::MidiClip& target, const project::Project& project, const project::Clip& clip, std::optional<notes::Ticks> endBy,
+                    const std::vector<EditSync::HeldNote>* held)
     {
         placeClip (target, project, clip, endBy);
 
@@ -117,8 +119,31 @@ namespace
         sequence.clear (nullptr);
 
         for (const auto& note : hocket::project::notesOf (project, clip).notes)
-            sequence.addNote (note.pitch, beatPosition (note.start), beatDuration (note.length), note.velocity, 0, nullptr);
+            if (held == nullptr || std::ranges::find (*held, EditSync::HeldNote { note.start, note.pitch }) == held->end())
+                sequence.addNote (note.pitch, beatPosition (note.start), beatDuration (note.length), note.velocity, 0, nullptr);
     }
+
+    // How far the playhead may move between working out which notes it may
+    // land inside and the graph having them left out: Tracktion building its
+    // graph once, and a block, with room to spare. Notes held back that it
+    // didn't land inside are put back a block or two later, before they start.
+    constexpr double aheadSeconds = 0.25;
+
+    // How often, while anything waits for a block to play, EditSync looks
+    // whether one has (catchUp).
+    constexpr int gateIntervalMs = 1;
+
+    // How long after bringing changes in has thrown it tries again
+    // (EditSync::bringInLine).
+    constexpr int retryIntervalMs = 100;
+
+    // While playing, no block for this long (or four blocks' length, if
+    // that's longer) means none are coming for now, so the gate looks this
+    // often (scheduleGate); and none for stallSeconds means audio isn't
+    // reaching the device (audioStalledFor).
+    constexpr auto noBlocksAfter = std::chrono::milliseconds (100);
+    constexpr int noBlocksGateIntervalMs = 50;
+    constexpr double stallSeconds = 2.0;
 }
 
 //==============================================================================
@@ -136,9 +161,9 @@ public:
 
     ~AudioLock()
     {
-        const auto held = std::chrono::steady_clock::now() - start;
+        const auto hold = std::chrono::steady_clock::now() - start;
         lock.exit();
-        sync.longestLockHold = std::max (sync.longestLockHold, held);
+        sync.longestLockHold = std::max (sync.longestLockHold, hold);
     }
 
     AudioLock (const AudioLock&) = delete;
@@ -197,7 +222,7 @@ EditSync::EditSync (tracktion::Engine& engine, commands::CommandBus& commandBus,
 
     syncMix();
     clearTracktionUndo();
-    listenerId = bus.addListener ([this] (const commands::Change& change) { changed (change); });
+    listenerId = bus.addListener ([this] (const commands::Change& change) { changed (change); }, [this] { changesDone(); });
     bus.setTransport (this);
 }
 
@@ -226,41 +251,47 @@ tracktion::TimePosition EditSync::timeOf (notes::Ticks position) const
 void EditSync::changed (const commands::Change& change)
 {
     // The bus announces a command's changes once all its edits have applied,
-    // so each is synced against the finished project. Tracktion rebuilds its
-    // playback graph on the next message-thread callback and swaps it in
-    // without stopping.
+    // so each is synced against the finished project, whatever their order.
+    // Noted here, and brought into the Edit together (changesDone, catchUp).
     std::visit ([this] (const auto& c)
     {
         using Kind = std::decay_t<decltype (c)>;
 
         if constexpr (std::is_same_v<Kind, commands::NotesChanged>)
-            syncFile (c.file);
+            waiting.files.insert (c.file);
         else if constexpr (std::is_same_v<Kind, commands::TempoChanged>)
-            syncTempo();
+            waiting.tempo = true;
         else if constexpr (requires { c.clipId; })
-            syncClip (c.clipId);
+            waiting.clips.insert (c.clipId);
         else if constexpr (std::is_same_v<Kind, commands::TrackAdded> || std::is_same_v<Kind, commands::TrackRemoved>
                            || std::is_same_v<Kind, commands::TrackMoved> || std::is_same_v<Kind, commands::TrackRenamed>
                            || std::is_same_v<Kind, commands::InstrumentChanged>)
-            syncTrack (c.trackId);
+            waiting.tracks.insert (c.trackId);
 
-        // A MixChanged is handled below, with every track's. A time signature
-        // moves nothing in time (the constructor says why the Edit's own stays
-        // 4/4); the @length it rewrites comes as a NotesChanged, and where the
-        // song now ends is handled below. A drum map changes how clips are
-        // written, not what they play.
+        // A MixChanged is handled in changesDone, with every track's. A time
+        // signature moves nothing in time (the constructor says why the
+        // Edit's own stays 4/4); the @length it rewrites comes as a
+        // NotesChanged, and where the song now ends is handled in
+        // changesDone. A drum map changes how clips are written, not what
+        // they play.
     }, change);
+}
 
-    // One track's solo changes whether the others are heard, and so does
-    // removing a soloed track, so every track's mix is checked. Only what
-    // differs is set.
+void EditSync::changesDone()
+{
+    // The mix isn't in the graph: each gain stage takes both gains as one
+    // atomic value, so it's set at once, whatever the gate. One track's solo
+    // changes whether the others are heard, and so does removing a soloed
+    // track, so every track's mix is checked. Only what differs is set; a
+    // track that's waiting to be made gets its mix when it is.
     syncMix();
-    clearTracktionUndo();
 
     // Clips added, moved or removed, a new @length or a new time signature
-    // can move the end of the song. A loop region, and so clipsEndBy, stays
+    // can move the end of the song, and the playhead may wrap now, which the
+    // bus reports with the command. A loop region, and so clipsEndBy, stays
     // where it is in the music.
     updateLoop (Outside::wrapWhileLooping);
+    catchUp();
 }
 
 void EditSync::updateLoop (Outside outside)
@@ -298,15 +329,88 @@ void EditSync::updateLoop (Outside outside)
 
     const auto loop = tracktion::toSamples (range, sampleRate);
     const auto wrap = looping || outside == Outside::wrap;
+    const auto loopLength = std::max<std::int64_t> (1, loop.getLength());
+    const auto wrapOf = [&loop, loopLength] (std::int64_t at) { return loop.getStart() + juce::negativeAwareModulo (at - loop.getStart(), loopLength); };
+
+    // A wrap is a jump, so Tracktion's players end the notes sounding, and
+    // strike those sounding where it lands, part-way through. SPEC §3.3 has
+    // a note sound only when the playhead reaches its start (Lee,
+    // 2026-11-25), so those are left out of the Edit until the wrap's first
+    // block has played. Where it lands depends on where the playhead is when
+    // it's made, below, and they must be out of the graph before then: so
+    // the notes sounding anywhere it could land in the next moment are left
+    // out first, and those not sounding where it does land go back after. A
+    // playhead inside the loop now isn't wrapped, unless it reaches the loop's
+    // end in the microseconds before the lock: then it strikes them.
+    //
+    // The jump ends every note the graph has sounding, so the graph built
+    // for it may be built over one that hasn't played (the gate, in the
+    // class's comment), and what's waiting goes in with it. But for the
+    // tempo, which goes in after the jump: the wrap is worked out at the
+    // tempo the playhead plays at now.
+    HeldByClip taken;
+    std::vector<commands::TickRange> wrappedStretches;
+
+    //
+    // Should bringing changes in throw, the wrap is made all the same.
+    if (wrap && isPlaying() && ! loop.contains (playHead->getPosition()))
+    {
+        bringInLine ([&]
+        {
+            const auto changing = waiting.any();
+            bringWaitingIn (false);
+
+            const auto now = playHead->getPosition();
+            const auto soon = now + static_cast<std::int64_t> (aheadSeconds * sampleRate);
+            const auto ticks = [this, sampleRate] (std::int64_t a, std::int64_t b) { return commands::TickRange { ticksAt (a, sampleRate), ticksAt (b, sampleRate) }; };
+
+            // Each stretch the playhead may be in that's outside the loop, wrapped into it.
+            const auto holdIn = [&] (commands::TickRange stretch)
+            {
+                holdNotesSounding (stretch, taken);
+                wrappedStretches.push_back (stretch);
+            };
+
+            const auto holdWhereWrapped = [&] (std::int64_t from, std::int64_t to)
+            {
+                if (to - from >= loopLength)
+                    return holdIn (ticks (loop.getStart(), loop.getEnd()));
+
+                const auto a = wrapOf (from);
+                const auto b = wrapOf (to);
+
+                if (a <= b)
+                    return holdIn (ticks (a, b));
+
+                holdIn (ticks (a, loop.getEnd()));
+                holdIn (ticks (loop.getStart(), b));
+            };
+
+            if (now < loop.getStart())
+                holdWhereWrapped (now, std::min (soon, loop.getStart() - 1));
+
+            if (soon >= loop.getEnd())
+                holdWhereWrapped (std::max (now, loop.getEnd()), soon);
+
+            // Out of the graph before the wrap, with what was waiting.
+            if (! taken.empty())
+                for (const auto& [clipId, notes] : taken)
+                    syncClip (clipId);
+
+            if (changing || ! taken.empty())
+                build();
+        });
+    }
+
     std::int64_t place = 0;
     std::int64_t wrapped = 0;
+    juce::Range<std::int64_t> nextBlock;
 
     {
         const AudioLock audioLock (*this);
         place = playHead->getPosition();
-        wrapped = ! wrap || loop.contains (place)
-                    ? place
-                    : loop.getStart() + juce::negativeAwareModulo (place - loop.getStart(), std::max<std::int64_t> (1, loop.getLength()));
+        nextBlock = playHead->getReferenceSampleRange();
+        wrapped = ! wrap || loop.contains (place) ? place : wrapOf (place);
 
         // The playhead counts its place from where it was last set, by remainder
         // of the loop's length, so the place is set even when it doesn't move:
@@ -328,7 +432,85 @@ void EditSync::updateLoop (Outside outside)
 
     // Worked out once the lock is let go: a new tempo map may be built.
     if (wrapped != place)
-        lastWrap = commands::PlayheadWrap { ticksAt (place, sampleRate), ticksAt (wrapped, sampleRate) };
+    {
+        const auto landed = ticksAt (wrapped, sampleRate);
+        lastWrap = commands::PlayheadWrap { ticksAt (place, sampleRate), landed };
+
+        if (isPlaying())
+            noteJump (nextBlock);
+
+        // Those it didn't land inside go back now, with the tempo if it was
+        // waiting, in a graph built after the jump, which may be built over
+        // the one before it; the rest once a block after the wrap's first
+        // has started (settle).
+        HeldByClip notThere;
+        const auto& project = bus.project();
+        constexpr auto never = std::numeric_limits<notes::Ticks>::max();
+
+        for (const auto& [clipId, notes] : taken)
+        {
+            const auto* clip = hocket::project::findClip (project, clipId);
+
+            if (clip == nullptr)
+            {
+                notThere[clipId] = notes;
+                continue;
+            }
+
+            const auto& clipNotes = hocket::project::notesOf (project, *clip).notes;
+
+            for (const auto& note : notes)
+            {
+                const auto source = std::ranges::find_if (clipNotes, [&note] (const notes::Note& n) { return n.start == note.start && n.pitch == note.pitch; });
+                auto soundsThere = false;
+
+                if (source != clipNotes.end())
+                {
+                    const auto start = clip->start + source->start;
+                    const auto end = std::min ({ start + source->length, hocket::project::clipEnd (project, *clip), clipsEndBy.value_or (never) });
+                    soundsThere = start < landed && end > landed;
+                }
+
+                if (! soundsThere)
+                    notThere[clipId].push_back (note);
+            }
+        }
+
+        const auto count = [] (const auto& byClip)
+        {
+            std::size_t n = 0;
+
+            for (const auto& [clipId, notes] : byClip)
+                n += notes.size();
+
+            return n;
+        };
+
+        // Any held from before wait for this wrap's first block too (noteJump).
+        if (count (taken) > count (notThere))
+            heldStretches.push_back ({ landed, landed });
+
+        const auto changing = ! notThere.empty() || waiting.any();
+
+        bringInLine ([&]
+        {
+            releaseHeldNotes (notThere);
+            bringWaitingIn();
+
+            if (changing)
+                build();
+        });
+    }
+    else if (! taken.empty())
+    {
+        // It didn't wrap after all: the playhead went into the loop while the
+        // graph was built, by its start or by the old loop's wrap, within a
+        // graph build's length of either. Those taken out stay out until a
+        // block has played (settle). With no jump, if the graph before had
+        // yet to play, a note-off it was to send is lost: the one way left,
+        // and only within those few milliseconds of a loop change.
+        heldStretches.insert (heldStretches.end(), wrappedStretches.begin(), wrappedStretches.end());
+    }
 
     if (progress.running)
         takeProgressBaseline();
@@ -413,6 +595,9 @@ juce::CriticalSection& EditSync::audioCallbackLock() const
 
 void EditSync::syncTrack (const std::string& trackId)
 {
+    if (syncFault)
+        syncFault (trackId);
+
     const auto& project = bus.project();
     const auto* source = hocket::project::findTrack (project, trackId);
 
@@ -598,16 +783,31 @@ void EditSync::removeTrack (const std::string& trackId)
     if (found == tracks.end())
         return;
 
-    // Its clips go with it.
+    // Its clips go with it, and their notes with its instrument.
     const tracktion::ClipTrack* track = found->second.track.get();
-    std::erase_if (clips, [track] (const auto& clip) { return clip.second->getTrack() == track; });
 
+    for (auto clip = clips.begin(); clip != clips.end();)
+    {
+        if (clip->second->getTrack() != track)
+        {
+            ++clip;
+            continue;
+        }
+
+        held.erase (clip->first);
+        clip = clips.erase (clip);
+    }
+
+    std::erase_if (ending, [track] (const tracktion::MidiClip::Ptr& clip) { return clip->getTrack() == track; });
     tracktionEdit->deleteTrack (found->second.track.get());
     tracks.erase (found);
 }
 
 void EditSync::syncClip (const std::string& clipId)
 {
+    if (syncFault)
+        syncFault (clipId);
+
     const auto& project = bus.project();
     const hocket::project::Track* sourceTrack = nullptr;
     const auto* source = hocket::project::findClip (project, clipId, &sourceTrack);
@@ -630,18 +830,35 @@ void EditSync::syncClip (const std::string& clipId)
 
     auto found = clips.find (clipId);
 
+    // Held notes the clip no longer has are no longer held.
+    if (const auto heldHere = held.find (clipId); heldHere != held.end())
+    {
+        const auto& clipNotes = hocket::project::notesOf (project, *source).notes;
+        std::erase_if (heldHere->second, [&clipNotes] (const HeldNote& note)
+                       { return std::ranges::none_of (clipNotes, [&note] (const notes::Note& n) { return n.start == note.start && n.pitch == note.pitch; }); });
+
+        if (heldHere->second.empty())
+            held.erase (heldHere);
+    }
+
     // Moved: this one goes, and a new one is made in its place. Tracktion's
     // LoopingMidiNode hands a clip's sounding notes to the next graph, so a
     // clip moved in place would keep its note sounding until its new start;
     // a clip removed takes its notes with it, so a moved clip's note ends
-    // when it moves (step 5's live tests). Only a new start does this: a new
-    // @length keeps the clip, so a note held across it isn't cut.
+    // when it moves (step 5's live tests). A new @length keeps the clip, so a
+    // note held across it isn't cut, but for one that cuts the clip short
+    // before the playhead, during playback: Tracktion runs a clip's player
+    // only until 8 beats past the clip's end (CombiningNode's
+    // decayTimeAllowance), so the note the clip had sounding would be ended
+    // only when the next pass reached the clip (PR #2's review, finding 1).
+    // That's a move too, whatever the distance: the clip goes, emptied where
+    // it was, so its player ends the note, and a new one is made, shorter.
     if (found != clips.end())
     {
         const auto movedTrack = found->second->getTrack() != track->second.track.get();
         const auto movedStart = std::abs (found->second->getStartBeat().inBeats() - beatPosition (source->start).inBeats()) > 1.0e-9;
 
-        if (movedTrack || movedStart)
+        if (movedTrack || movedStart || cutBehindPlayhead (*found->second, clipBeats (project, *source, clipsEndBy).getEnd()))
         {
             removeClip (clipId);
             found = clips.end();
@@ -666,9 +883,26 @@ void EditSync::syncClip (const std::string& clipId)
         // (DEPENDENCIES.md, "Updating Tracktion").
         midiClip->setUsesProxy (false);
         found = clips.emplace (clipId, midiClip).first;
+
+        // A clip's player that's new strikes the notes sounding where the
+        // playhead is, part-way through; one the graph already has waits for
+        // each note's start (SPEC §3.3). So during playback, the notes
+        // sounding anywhere the playhead may be before the graph has the clip
+        // are left out, and go in once a block has played it (settle).
+        if (const auto [playHead, sampleRate] = currentPlayHead(); playHead != nullptr && isPlaying())
+        {
+            HeldByClip taken;
+            const auto ahead = placesAhead (*playHead, sampleRate);
+
+            for (const auto& stretch : ahead)
+                holdNotesSounding (stretch, taken, &clipId);
+
+            if (! taken.empty())
+                heldStretches.insert (heldStretches.end(), ahead.begin(), ahead.end());
+        }
     }
 
-    writeClip (*found->second, project, *source, clipsEndBy);
+    writeClip (*found->second, project, *source, clipsEndBy, heldIn (clipId));
 }
 
 void EditSync::removeClip (const std::string& clipId)
@@ -678,8 +912,360 @@ void EditSync::removeClip (const std::string& clipId)
     if (found == clips.end())
         return;
 
-    found->second->removeFromParent();
+    const auto clip = found->second;
     clips.erase (found);
+    held.erase (clipId);
+
+    // During playback its own player ends the notes it has sounding: emptied
+    // now, and taken out once a block has played it so (settle).
+    if (isPlaying())
+    {
+        clip->getSequence().clear (nullptr);
+        clip->setName (juceString (clipId) + " (ending)");
+        ending.push_back (clip);
+        return;
+    }
+
+    clip->removeFromParent();
+}
+
+bool EditSync::cutBehindPlayhead (const tracktion::MidiClip& clip, tracktion::BeatPosition end) const
+{
+    const auto [playHead, sampleRate] = currentPlayHead();
+
+    if (playHead == nullptr || ! isPlaying())
+        return false;
+
+    const auto at = tracktionEdit->tempoSequence.toBeats (tracktion::TimePosition::fromSamples (playHead->getPosition(), sampleRate));
+    return end <= at && clip.getEndBeat() > at;
+}
+
+const std::vector<EditSync::HeldNote>* EditSync::heldIn (const std::string& clipId) const
+{
+    const auto found = held.find (clipId);
+    return found != held.end() ? &found->second : nullptr;
+}
+
+void EditSync::holdNotesSounding (commands::TickRange where, HeldByClip& taken, const std::string* onlyClip)
+{
+    const auto& project = bus.project();
+    constexpr auto never = std::numeric_limits<notes::Ticks>::max();
+
+    for (const auto& track : project.tracks)
+    {
+        for (const auto& clip : track.clips)
+        {
+            if ((onlyClip != nullptr && clip.id != *onlyClip) || ! clips.contains (clip.id))
+                continue; // not in the Edit: it starts after clipsEndBy
+
+            const auto clipEndsAt = std::min (hocket::project::clipEnd (project, clip), clipsEndBy.value_or (never));
+            const auto* already = heldIn (clip.id);
+            std::vector<HeldNote> more;
+
+            for (const auto& note : hocket::project::notesOf (project, clip).notes)
+            {
+                const auto start = clip.start + note.start;
+                const auto end = std::min (start + note.length, clipEndsAt);
+                const HeldNote which { note.start, note.pitch };
+
+                if (start < where.end && end > where.start && (already == nullptr || std::ranges::find (*already, which) == already->end()))
+                    more.push_back (which);
+            }
+
+            if (more.empty())
+                continue;
+
+            auto& clipHeld = held[clip.id];
+            clipHeld.insert (clipHeld.end(), more.begin(), more.end());
+            auto& clipTaken = taken[clip.id];
+            clipTaken.insert (clipTaken.end(), more.begin(), more.end());
+        }
+    }
+}
+
+std::vector<commands::TickRange> EditSync::placesAhead (tracktion::graph::PlayHead& playHead, double sampleRate) const
+{
+    const auto now = playHead.getPosition();
+    const auto margin = static_cast<std::int64_t> (aheadSeconds * sampleRate);
+    const auto ticks = [this, sampleRate] (std::int64_t a, std::int64_t b) { return commands::TickRange { ticksAt (a, sampleRate), ticksAt (b, sampleRate) }; };
+
+    if (! playHead.isLooping())
+        return { ticks (now, now + margin) };
+
+    // Within the loop, past its end round to its start.
+    const auto loop = playHead.getLoopRange();
+    const auto length = std::max<std::int64_t> (1, loop.getLength());
+
+    if (margin >= length)
+        return { ticks (loop.getStart(), loop.getEnd()) };
+
+    const auto from = loop.getStart() + juce::negativeAwareModulo (now - loop.getStart(), length);
+    const auto to = from + margin;
+
+    if (to <= loop.getEnd())
+        return { ticks (from, to) };
+
+    return { ticks (from, loop.getEnd()), ticks (loop.getStart(), loop.getStart() + (to - loop.getEnd())) };
+}
+
+void EditSync::releaseHeldNotes (const HeldByClip& notes)
+{
+    for (const auto& [clipId, released] : notes)
+    {
+        if (const auto found = held.find (clipId); found != held.end())
+        {
+            std::erase_if (found->second, [&released] (const HeldNote& note) { return std::ranges::find (released, note) != released.end(); });
+
+            if (found->second.empty())
+                held.erase (found);
+        }
+
+        if (clips.contains (clipId))
+            syncClip (clipId);
+    }
+
+    if (held.empty())
+        heldStretches.clear();
+}
+
+int EditSync::blockSize() const
+{
+    return std::max (1, tracktionEdit->engine.getDeviceManager().getBlockSize());
+}
+
+//==============================================================================
+void EditSync::catchUp()
+{
+    lookForBlocks();
+
+    // Stopped, nothing plays the graph: everything goes in at once.
+    if (! isPlaying())
+    {
+        if (waiting.any() || ! held.empty() || ! ending.empty())
+            bringInLine ([this] { settleStopped(); });
+
+        scheduleGate();
+        return;
+    }
+
+    // Held notes and emptied clips need a block played since: the jump the
+    // gate lets changes in after doesn't do for them.
+    const auto played = lastBuildHasPlayed();
+    const auto settling = played && (! held.empty() || ! ending.empty());
+
+    if (settling || (waiting.any() && mayBuild()))
+    {
+        bringInLine ([this, settling]
+        {
+            if (settling)
+                settle();
+
+            bringWaitingIn();
+            build();
+        });
+    }
+
+    // Changes the gate holds back, and notes held and clips emptied by the
+    // graph just built, which settle once it has played.
+    scheduleGate();
+}
+
+void EditSync::scheduleGate()
+{
+    if (! waiting.any() && held.empty() && ending.empty())
+    {
+        gateTimer.stopTimer();
+        return;
+    }
+
+    // After a throw, it waits a little before trying again. While no blocks
+    // come (the device stopped asking for audio, though the transport plays),
+    // the gate stays shut: only blocks coming again, a stop or a seek can let
+    // changes in, so it looks less often.
+    const auto [playHead, sampleRate] = currentPlayHead();
+    const auto fourBlocks = std::chrono::duration<double> (sampleRate > 0.0 ? 4.0 * blockSize() / sampleRate : 0.0);
+    const auto noneComing = withoutBlocks() > std::max<std::chrono::duration<double>> (noBlocksAfter, fourBlocks);
+    const auto interval = failing ? retryIntervalMs : noneComing ? noBlocksGateIntervalMs : gateIntervalMs;
+
+    if (! gateTimer.isTimerRunning() || gateTimer.getTimerInterval() != interval)
+        gateTimer.startTimer (interval);
+}
+
+void EditSync::lookForBlocks()
+{
+    const auto [playHead, sampleRate] = currentPlayHead();
+    const auto start = playHead != nullptr ? playHead->getReferenceSampleRange().getStart() : -1;
+
+    if (start != blocksSeen.start)
+        blocksSeen = { start, std::chrono::steady_clock::now() };
+}
+
+std::chrono::steady_clock::duration EditSync::withoutBlocks() const
+{
+    const auto [playHead, sampleRate] = currentPlayHead();
+
+    if (playHead == nullptr || ! isPlaying() || blocksSeen.start < 0 || playHead->getReferenceSampleRange().getStart() != blocksSeen.start)
+        return {};
+
+    return std::chrono::steady_clock::now() - blocksSeen.at;
+}
+
+std::optional<double> EditSync::audioStalledFor() const
+{
+    const auto seconds = std::chrono::duration<double> (withoutBlocks()).count();
+
+    if (seconds < stallSeconds)
+        return {};
+
+    return seconds;
+}
+
+template <typename Work>
+void EditSync::bringInLine (Work&& work)
+{
+    try
+    {
+        work();
+        failing = false;
+        return;
+    }
+    catch (const std::exception& error)
+    {
+        failedToBringIn (error.what());
+    }
+    catch (...)
+    {
+        failedToBringIn ("an exception that isn't a std::exception");
+    }
+}
+
+void EditSync::failedToBringIn (const std::string& why)
+{
+    // Whatever it left half done, a later pass brings every track and clip
+    // the Edit or the model has, the tempo and the clips' ends back in line
+    // with the model, which has every change.
+    for (const auto& track : bus.project().tracks)
+    {
+        waiting.tracks.insert (track.id);
+
+        for (const auto& clip : track.clips)
+            waiting.clips.insert (clip.id);
+    }
+
+    for (const auto& [trackId, track] : tracks)
+        waiting.tracks.insert (trackId);
+
+    for (const auto& [clipId, clip] : clips)
+        waiting.clips.insert (clipId);
+
+    waiting.tempo = true;
+    waiting.clipsEnd = true;
+
+    // Once, not at every try.
+    if (! failing && notify)
+        notify ("Couldn't bring a change into what plays: " + why + ". The project has it, and Hocket tries again every "
+                + juce::String (retryIntervalMs / 1000.0).toStdString() + " s until what plays matches it.");
+
+    failing = true;
+    scheduleGate();
+}
+
+void EditSync::bringWaitingIn (bool tempo)
+{
+    auto now = std::exchange (waiting, {});
+
+    if (! tempo && now.tempo)
+    {
+        waiting.tempo = true;
+        now.tempo = false;
+    }
+
+    // Each brought in line with the model as it is now, so the order they
+    // came in doesn't matter. The clips' ends first, which syncClip follows.
+    // The tempo last: syncClip sees a clip moved by comparing its start in
+    // beats at the tempo it was placed at, and syncTempo places every clip
+    // at the new one, so a move made since wouldn't be seen after it, and
+    // the moved clip's note wouldn't end.
+    if (now.clipsEnd)
+        setClipsEnd (isPlaying() ? playOnceEnd() : std::nullopt);
+
+    for (const auto& trackId : now.tracks)
+        syncTrack (trackId);
+
+    for (const auto& clipId : now.clips)
+        syncClip (clipId);
+
+    for (const auto& file : now.files)
+        syncFile (file);
+
+    if (now.tempo)
+        syncTempo();
+
+    syncMix();
+}
+
+void EditSync::settle()
+{
+    // Emptied, and played so, they have no notes to end: the graph without
+    // them loses nothing. Each is forgotten once it's out, so one that throws
+    // is still here to take out.
+    while (! ending.empty())
+    {
+        ending.back()->removeFromParent();
+        ending.pop_back();
+    }
+
+    // The graph has the clips they're in, so they wait for their starts.
+    releaseHeldNotes (HeldByClip (held));
+}
+
+void EditSync::settleStopped()
+{
+    setClipsEnd ({});
+    settle();
+    bringWaitingIn();
+    build();
+}
+
+void EditSync::build()
+{
+    clearTracktionUndo();
+    tracktionEdit->dispatchPendingUpdatesSynchronously();
+    jumpedSince = false;
+
+    // The audio thread sets the playhead's reference range at the start of
+    // each block, before it takes the newest graph: so the block after the
+    // one under way now plays this graph (or a newer one), and has played it
+    // whole once the block after that has started.
+    const auto [playHead, sampleRate] = currentPlayHead();
+    builtUnplayed = playHead != nullptr && isPlaying();
+
+    if (builtUnplayed)
+    {
+        builtDuring = playHead->getReferenceSampleRange();
+        playedFrom = builtDuring.getEnd() + blockSize();
+    }
+}
+
+bool EditSync::lastBuildHasPlayed() const
+{
+    const auto [playHead, sampleRate] = currentPlayHead();
+
+    if (! builtUnplayed || playHead == nullptr || ! isPlaying())
+        return true;
+
+    // The count starts again only with a new device, which stops playback
+    // anyway: not to wait for ever.
+    const auto now = playHead->getReferenceSampleRange();
+    return now.getStart() >= playedFrom || now.getStart() < builtDuring.getStart();
+}
+
+void EditSync::noteJump (juce::Range<std::int64_t> next)
+{
+    jumpedSince = true;
+    builtUnplayed = true;
+    builtDuring = next;
+    playedFrom = std::max (playedFrom, next.getEnd() + blockSize());
 }
 
 void EditSync::syncFile (const std::string& file)
@@ -703,19 +1289,39 @@ void EditSync::play()
 {
     auto& transport = tracktionEdit->getTransport();
     const auto& settings = bus.transportSettings();
-    const auto start = timeOf (commands::startPosition (bus.project(), settings));
+    const auto wasPlaying = isPlaying();
     playRequested = true;
+
+    // Play is a jump to where it starts, which strikes the notes sounding
+    // there (SPEC §3.1), so notes held back go back first, and what's
+    // waiting goes in: the jump ends every note the graph has sounding, so
+    // this graph may be built over one that hasn't played (the gate).
+    // Stopped, the emptied clips go too; playing, they wait for a block to
+    // have played (settle). Should that throw, it plays all the same, and the
+    // gate's timer tries again.
+    //
+    // A loop region played once: its end is followed by more of the song,
+    // which mustn't be heard while the stop comes. Before play, which starts
+    // with the graph Tracktion has.
+    bringInLine ([this, wasPlaying]
+    {
+        if (wasPlaying)
+            releaseHeldNotes (HeldByClip (held));
+        else
+            settle();
+
+        bringWaitingIn();
+        setClipsEnd (playOnceEnd());
+        build();
+    });
 
     // A saved change to a user kit in use is heard from now, once it has
     // loaded, without waiting for the library's next look (SPEC §8.4).
     if (kitLibrary != nullptr)
         kitLibrary->checkForChanges();
 
-    // A loop region played once: its end is followed by more of the song,
-    // which mustn't be heard while the stop comes. Before play, which starts
-    // with the graph Tracktion has.
-    setClipsEnd (playOnceEnd());
-
+    // At the tempo just brought in, if it was waiting.
+    const auto start = timeOf (commands::startPosition (bus.project(), settings));
     transport.setLoopRange (loopRange());
     transport.looping = settings.looping;
     transport.setPosition (start);
@@ -726,6 +1332,9 @@ void EditSync::play()
     if (transport.getPosition() != start)
         transport.setPosition (start);
 
+    if (wasPlaying)
+        jumpedSince = true;
+
     // Loop off: play runs to the end, and stops (SPEC §3.1).
     if (! settings.looping)
         startTimer (endCheckIntervalMs);
@@ -733,12 +1342,14 @@ void EditSync::play()
     // What plays from here is counted from here (SPEC §6.4).
     const auto now = std::chrono::steady_clock::now();
     progress = { true, true, now, now };
+    blocksSeen = {}; // counted from the first look after this
     takeProgressBaseline();
 
     // Tracktion may place the playhead at the start only once play has
     // begun, so that's where it's counted from if it does.
     progress.basePlace = commands::startPosition (bus.project(), settings);
     progressTimer.startTimer (progressIntervalMs);
+    catchUp();
 }
 
 void EditSync::stop()
@@ -751,8 +1362,10 @@ void EditSync::stop()
     stopTimer();
     tracktionEdit->getTransport().stop (false, false);
 
-    // Stopped first, so the clips past the region's end come back unheard.
-    setClipsEnd ({});
+    // Stopped first, so the clips past the region's end, notes held back,
+    // and what's waiting come back unheard.
+    bringInLine ([this] { settleStopped(); });
+    scheduleGate();
 }
 
 bool EditSync::isPlaying() const
@@ -793,12 +1406,31 @@ void EditSync::jumpTo (notes::Ticks position)
     sampleProgress();
 
     // A jump: Tracktion's players end the notes sounding, and strike those on
-    // at the new place. The bus has put it inside what plays, so the loop
-    // doesn't clamp it.
+    // at the new place (SPEC §3.1), notes held back among them, so those go
+    // back first. The jump ends every note the graph has sounding, so this
+    // graph may be built over one that hasn't played (the gate), and what's
+    // waiting goes in with it. Emptied clips wait for a block to have played
+    // (settle). The bus has put the playhead inside what plays, so the loop
+    // doesn't clamp it. Should bringing them in throw, it jumps all the same.
+    if (waiting.any() || ! held.empty())
+    {
+        bringInLine ([this]
+        {
+            bringWaitingIn();
+            releaseHeldNotes (HeldByClip (held));
+            build();
+        });
+    }
+
     playHead->setPosition (tracktion::toSamples (timeOf (position), sampleRate));
+
+    if (isPlaying())
+        jumpedSince = true;
 
     if (progress.running)
         takeProgressBaseline();
+
+    catchUp();
 }
 
 void EditSync::sampleProgress()
@@ -875,18 +1507,19 @@ void EditSync::loopChanged()
 {
     const auto playingOnce = isPlaying() && ! bus.transportSettings().looping;
 
-    // Played once, the clips end at the new end before the playhead can get
-    // there, or wraps into a new region. Looping, they get their ends back
-    // once the playhead loops, so what's past the end is never reached.
-    if (playingOnce)
-        setClipsEnd (playOnceEnd());
-
+    // Played once, the clips end at the new end, or the playhead wraps into
+    // a new region. Looping, they get their ends back, once the playhead
+    // loops, so what's past the end is never reached. In the graph built
+    // for the wrap, or else like any change (catchUp): a block or two late
+    // when the gate is shut, which matters only when the playhead is that
+    // close to the new end.
+    waiting.clipsEnd = true;
     updateLoop (Outside::wrap);
 
     if (playingOnce)
         startTimer (endCheckIntervalMs);
-    else
-        setClipsEnd ({});
+
+    catchUp();
 }
 
 std::optional<notes::Ticks> EditSync::playOnceEnd() const
@@ -915,12 +1548,6 @@ void EditSync::setClipsEnd (std::optional<notes::Ticks> end)
         for (const auto& clip : track.clips)
             if (hocket::project::clipEnd (project, clip) > unchangedUpTo)
                 syncClip (clip.id);
-
-    clearTracktionUndo();
-
-    // Tracktion rebuilds its graph on a 1 ms timer, but play starts with the
-    // graph it has, and while playing the playhead may be close to the end.
-    tracktionEdit->dispatchPendingUpdatesSynchronously();
 }
 
 void EditSync::timerCallback()
@@ -931,7 +1558,8 @@ void EditSync::timerCallback()
     if (! transport.isPlaying())
     {
         stopTimer();
-        setClipsEnd ({});
+        bringInLine ([this] { settleStopped(); });
+        scheduleGate();
         return;
     }
 
@@ -957,6 +1585,7 @@ void EditSync::timerCallback()
     stopTimer();
     playRequested = false;
     transport.stop (false, false);
-    setClipsEnd ({});
+    bringInLine ([this] { settleStopped(); });
+    scheduleGate();
 }
 }

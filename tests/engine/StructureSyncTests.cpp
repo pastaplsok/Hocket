@@ -9,8 +9,11 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <optional>
+#include <string>
 #include <tuple>
+#include <vector>
 
 using namespace hocket;
 using namespace hocket::commands;
@@ -26,13 +29,31 @@ namespace
         checkEditMatches (sync, bus);
     }
 
-    void undoAll (CommandBus& bus, engine::EditSync& sync)
+    // With a device that's playing, each undo is let in before the check
+    // (letChangesIn).
+    void undoAll (CommandBus& bus, engine::EditSync& sync, FakeAudioDevice* device = nullptr)
     {
         while (! bus.history().empty())
         {
             REQUIRE (bus.undo (lee, UndoScope::anyAuthor).ok);
+
+            if (device != nullptr)
+                letChangesIn (*device, sync);
+
             checkEditMatches (sync, bus);
         }
+    }
+
+    // During playback, once what came is let in: plays two blocks, so a note
+    // a change took away has had its note-off, checks no note is left on that
+    // the model doesn't have sounding, and puts the recorders back on any
+    // track that has lost its own.
+    void checkNoneStuck (FakeAudioDevice& device, engine::EditSync& sync, const CommandBus& bus, StuckNotes& notes)
+    {
+        device.play (2 * FakeAudioDevice::blockSize);
+        const auto stuck = notes.check (sync, bus);
+        CHECK_MESSAGE (stuck.empty(), stuck);
+        notes.place (device, sync);
     }
 }
 
@@ -260,6 +281,8 @@ TEST_CASE ("sync: random replacements of the whole project during playback keep 
         CommandBus bus (randomSequenceProject());
         bus.setKitCatalog (&kitCatalog);
         engine::EditSync sync (testEngine(), bus);
+        StuckNotes notes;
+        notes.place (device, sync);
         REQUIRE (timedPlay (bus, lee).ok);
 
         for (int step = 0; step < 15; ++step)
@@ -275,17 +298,20 @@ TEST_CASE ("sync: random replacements of the whole project during playback keep 
             else
                 replaced += bus.execute (randomReplacement (rng, bus.project()), claude).ok ? 1 : 0;
 
+            letChangesIn (device, sync);
             checkEditMatches (sync, bus);
+            checkNoneStuck (device, sync, bus, notes);
             device.play (randomInt (rng, 0, 40) * FakeAudioDevice::blockSize);
             checkEditMatches (sync, bus);
         }
 
         const auto entries = bus.history().size();
-        undoAll (bus, sync);
+        undoAll (bus, sync, &device);
 
         for (std::size_t i = 0; i < entries; ++i)
             REQUIRE (bus.redo (lee).ok);
 
+        letChangesIn (device, sync);
         checkEditMatches (sync, bus);
     }
 
@@ -313,6 +339,8 @@ TEST_CASE ("sync: random commands during playback, with the loop region and loop
         REQUIRE (bus.execute (SetTempo { 300.0, {} }, lee).ok);
         REQUIRE (bus.execute (SetLoopRegion { "3.1", "5.1" }, lee).ok);
         REQUIRE (bus.execute (SetLooping { false }, lee).ok);
+        StuckNotes notes;
+        notes.place (device, sync);
         REQUIRE (timedPlay (bus, lee).ok);
 
         for (int step = 0; step < 40; ++step)
@@ -340,7 +368,9 @@ TEST_CASE ("sync: random commands during playback, with the loop region and loop
                 (void) bus.execute (randomCommand (rng, bus.project()), claude);
             }
 
+            letChangesIn (device, sync);
             checkEditMatches (sync, bus);
+            checkNoneStuck (device, sync, bus, notes);
 
             // The playhead moves on, and now and then the message loop runs,
             // where the end check may stop it at the end.
@@ -368,4 +398,261 @@ TEST_CASE ("sync: random commands during playback, with the loop region and loop
     CHECK (transportApplied >= 25);
     CHECK (checkedCutShort >= 70);
     CHECK (stoppedAtTheEnd >= 4);
+}
+
+namespace
+{
+    // The random project with long notes, so something is sounding when a
+    // batch comes for it to take away.
+    project::Project longNotesProject()
+    {
+        auto project = randomSequenceProject();
+        const auto parse = [] (std::string_view text) { return *notes::parse (text, {}, nullptr).clip; };
+        project.notesFiles["clips/a.notes"] = parse ("@length 2bars\n\n1.1 C2 1/1 v100\n2.1 G2 1/1 v90\n");
+        project.notesFiles["clips/b.notes"] = parse ("@length 1bar\n\n1.1 G1 1/1 v100\n");
+        return project;
+    }
+
+    // Long notes for a batch to write, one taking every note away.
+    const std::array<std::string, 5> longTexts {
+        "@length 2bars\n\n1.1 E2 1/1 v90\n2.1 A2 1/1 v80\n",
+        "@length 1bar\n\n1.1 D2 1/1 v100\n",
+        "@length 1bar\n",
+        "@length 2bars\n\n1.1 C2 1/1 v100\n2.1 G2 1/1 v90\n",
+        "@length 2bars\n\n1.1 C2 1/2 v100\n1.3 F2 1/1 v100\n2.3 C3 1/2 v90\n",
+    };
+
+    std::string existingTrack (Rng& rng, const project::Project& project)
+    {
+        if (project.tracks.empty())
+            return "trk-none";
+
+        return project.tracks[static_cast<std::size_t> (randomInt (rng, 0, static_cast<int> (project.tracks.size()) - 1))].id;
+    }
+
+    std::string existingClip (Rng& rng, const project::Project& project)
+    {
+        std::vector<std::string> ids;
+
+        for (const auto& track : project.tracks)
+            for (const auto& clip : track.clips)
+                ids.push_back (clip.id);
+
+        if (ids.empty())
+            return "clp-none";
+
+        return ids[static_cast<std::size_t> (randomInt (rng, 0, static_cast<int> (ids.size()) - 1))];
+    }
+}
+
+// PR #2's review (2026-12-04): the random sequences during playback let each
+// command in before the next, so each batch EditSync's gate takes in holds one
+// command's changes. Here two to six commands, undo, redo and seeks among them,
+// come with no block played between, so most batches hold several; a track or
+// clip is often removed and back under the same ID within one, by undo, by
+// adding one with that ID (a track of the other type, a clip on another
+// track), or a clip moved and moved back. Seeds 6, 7 and 15 cut clips short
+// behind the playhead while they sound (review finding 1).
+TEST_CASE ("sync: random batches of commands inside one audio block, with undo and redo, keep the Edit matching the model and leave no note on")
+{
+    int batches = 0, coalesced = 0, applied = 0, undos = 0, redos = 0, seeks = 0;
+    int trackBack = 0, trackAddedBack = 0, clipBack = 0, clipAddedBack = 0, clipMovedBack = 0;
+    int tracksChecked = 0, notesSounding = 0;
+
+    for (std::uint32_t seed = 1; seed <= 20; ++seed)
+    {
+        CAPTURE (seed);
+        Rng rng { seed };
+        FakeAudioDevice device;
+        auto kitCatalog = randomSequenceKits();
+        CommandBus bus (longNotesProject());
+        bus.setKitCatalog (&kitCatalog);
+        engine::EditSync sync (testEngine(), bus);
+        StuckNotes notes;
+        notes.place (device, sync);
+        REQUIRE (timedPlay (bus, lee).ok);
+        device.play (randomInt (rng, 1, 300) * FakeAudioDevice::blockSize);
+
+        for (int batch = 0; batch < 20; ++batch)
+        {
+            CAPTURE (batch);
+
+            // Kept to four tracks or more, of long notes: random commands take
+            // tracks away faster than undo brings them back.
+            if (bus.project().tracks.size() < 4)
+            {
+                while (bus.project().tracks.size() < 4)
+                {
+                    const auto id = "trk-top-" + std::to_string (seed) + "-" + std::to_string (batch) + "-" + std::to_string (bus.project().tracks.size());
+                    REQUIRE (bus.execute (AddTrack { "midi", "Top", id, {}, Instrument { "hocket:synth", {} } }, lee).ok);
+                    REQUIRE (bus.execute (AddClip { id, "1.1", ClipText { "@length 8bars\n\n1.1 C3 1/1 v100\n2.1 D3 1/1 v100\n3.1 E3 1/1 v100\n"
+                                                                           "4.1 F3 1/1 v100\n5.1 G3 1/1 v100\n6.1 A3 1/1 v100\n7.1 B3 1/1 v100\n"
+                                                                           "8.1 C4 1/1 v100\n" }, {}, {} }, lee).ok);
+                    letChangesIn (device, sync);
+                }
+
+                letEditSettle (device, sync);
+                notes.place (device, sync);
+                device.play (randomInt (rng, 1, 60) * FakeAudioDevice::blockSize);
+            }
+
+            std::string sent;
+            const auto record = [&sent] (const std::string& what, const Result& result)
+            { sent += what + (result.ok ? ": " : ": refused, ") + result.message + "\n"; };
+
+            const auto send = [&] (const Command& command, const std::string& what)
+            {
+                const auto result = bus.execute (command, claude);
+                applied += result.ok ? 1 : 0;
+                record (what, result);
+                return result.ok;
+            };
+
+            const auto undo = [&]
+            {
+                const auto result = bus.undo (claude, UndoScope::anyAuthor);
+                undos += result.ok ? 1 : 0;
+                record ("undo", result);
+                return result.ok;
+            };
+
+            const auto redo = [&]
+            {
+                const auto result = bus.redo (claude);
+                redos += result.ok ? 1 : 0;
+                record ("redo", result);
+                return result.ok;
+            };
+
+            // Half the time a change first that goes straight in, so the rest
+            // of the batch finds the gate shut.
+            if (chance (rng, 50))
+                send (WriteClip { existingClip (rng, bus.project()), pick (rng, longTexts) }, "write");
+
+            const auto count = randomInt (rng, 2, 6);
+            const auto backAt = chance (rng, 70) ? randomInt (rng, 0, count - 1) : -1;
+
+            for (int slot = 0; slot < count; ++slot)
+            {
+                if (slot == backAt)
+                {
+                    // Removed, and back under the same ID, within the batch.
+                    const auto& project = bus.project();
+
+                    switch (randomInt (rng, 0, 5))
+                    {
+                        case 0:
+                        {
+                            const auto id = existingTrack (rng, project);
+                            trackBack += send (RemoveTrack { id }, "remove track " + id) && undo() ? 1 : 0;
+                            break;
+                        }
+                        case 1:
+                        {
+                            const auto id = existingTrack (rng, project);
+                            const auto type = pick (rng, std::array<std::string, 2> { "midi", "drums" });
+                            trackAddedBack += send (RemoveTrack { id }, "remove track " + id)
+                                                      && send (AddTrack { type, "Again", id, {}, randomParts::instrument (rng) }, "add " + type + " track " + id)
+                                                ? 1
+                                                : 0;
+                            break;
+                        }
+                        case 2:
+                        {
+                            const auto id = existingClip (rng, project);
+                            clipBack += send (RemoveClip { id }, "remove clip " + id) && undo() ? 1 : 0;
+                            break;
+                        }
+                        case 3:
+                        {
+                            const auto id = existingClip (rng, project);
+
+                            if (send (RemoveClip { id }, "remove clip " + id))
+                            {
+                                const auto track = existingTrack (rng, bus.project());
+                                const auto at = std::to_string (randomInt (rng, 1, 4)) + ".1";
+                                clipAddedBack += send (AddClip { track, at, ClipText { pick (rng, longTexts) }, id, {} }, "add clip " + id + " on " + track + " at " + at)
+                                                   ? 1
+                                                   : 0;
+                            }
+
+                            break;
+                        }
+                        case 4:
+                        {
+                            const auto id = existingClip (rng, project);
+                            const auto track = existingTrack (rng, project);
+                            clipMovedBack += send (MoveClip { id, std::to_string (randomInt (rng, 1, 4)) + ".1", track }, "move clip " + id + " to " + track)
+                                                     && undo()
+                                               ? 1
+                                               : 0;
+                            break;
+                        }
+                        default:
+                        {
+                            const auto id = existingTrack (rng, project);
+                            trackBack += send (RemoveTrack { id }, "remove track " + id) && undo() && redo() ? 1 : 0;
+                            break;
+                        }
+                    }
+
+                    continue;
+                }
+
+                const auto roll = randomInt (rng, 1, 100);
+
+                if (roll <= 15)
+                {
+                    undo();
+                }
+                else if (roll <= 25)
+                {
+                    redo();
+                }
+                else if (roll <= 32)
+                {
+                    const auto at = std::to_string (randomInt (rng, 1, 10)) + ".1";
+                    const auto result = bus.execute (Seek { at }, lee);
+                    seeks += result.ok ? 1 : 0;
+                    record ("seek " + at, result);
+                }
+                else if (roll <= 55)
+                {
+                    const auto id = existingClip (rng, bus.project());
+                    send (WriteClip { id, pick (rng, longTexts) }, "write " + id);
+                }
+                else
+                {
+                    send (randomCommand (rng, bus.project()), "random command");
+                }
+            }
+
+            ++batches;
+            coalesced += sync.changesWaiting() ? 1 : 0;
+            INFO (sent);
+
+            letChangesIn (device, sync);
+            checkEditMatches (sync, bus);
+            letEditSettle (device, sync);
+            checkEditMatches (sync, bus);
+
+            const auto stuck = notes.check (sync, bus);
+            CHECK_MESSAGE (stuck.empty(), stuck);
+            notes.place (device, sync);
+            device.play (randomInt (rng, 0, 60) * FakeAudioDevice::blockSize);
+        }
+
+        tracksChecked += notes.tracksChecked;
+        notesSounding += notes.notesSounding;
+    }
+
+    MESSAGE ("batches " << batches << ", " << coalesced << " with changes still waiting at their end; commands applied " << applied << ", undos "
+                        << undos << ", redos " << redos << ", seeks " << seeks << ". Back under the same ID within a batch: a track by undo "
+                        << trackBack << ", by adding it " << trackAddedBack << "; a clip by undo " << clipBack << ", by adding it " << clipAddedBack
+                        << ", moved and back " << clipMovedBack << ". Stuck-note checks: " << tracksChecked << " tracks, " << notesSounding
+                        << " notes sounding in them");
+    CHECK (coalesced >= 250);
+    CHECK (trackBack + trackAddedBack >= 80);
+    CHECK (clipBack + clipAddedBack + clipMovedBack >= 80);
+    CHECK (notesSounding >= 100);
 }

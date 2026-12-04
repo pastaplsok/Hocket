@@ -636,6 +636,35 @@ TEST_CASE ("the overview says where each track's kit came from, and which of the
     CHECK (contains (overview, "\nInstalled kits: electronic (bundled, 3 pieces), user/dusty-909 (the user's, 3 pieces), user/loud (the user's, 2 pieces).\n"));
 }
 
+// PR #2's review, finding 4: a kit whose change couldn't be loaded at all
+// plays the version that loaded before, and the overview says so, not that
+// the track is silent.
+TEST_CASE ("review 4: the overview says a kit whose change couldn't be loaded plays the version that loaded before")
+{
+    kits::KitCatalog catalog;
+    kits::Kit kit { "user/k", kits::Source::user, pathFromUtf8 ("C:\\Kits\\k"), { "Mine", { kits::Piece { "kick", 36, "kick.wav", 0.0 } }, {} } };
+    kit.loaded.reloadFailed = "libsamplerate can't convert from 44100 Hz to 40 Hz";
+    catalog.add (std::move (kit));
+
+    project::Project project;
+    project::Track track { "trk-drums", "Drums", project::TrackType::drums, { { "dev-drums-kit", project::DeviceType::drumSampler, "user/k" } }, {} };
+    track.drumMap.add ("kick", 36);
+    project.tracks.push_back (std::move (track));
+
+    commands::CommandBus bus (std::move (project));
+    bus.setKitCatalog (&catalog);
+    api::HandlerOptions handlerOptions;
+    handlerOptions.token = token;
+    api::Handler handler (bus, std::move (handlerOptions));
+    handler.connectionOpened (1);
+    Connection connection { handler, 1 };
+    REQUIRE (connection.hello().contains ("result"));
+
+    CHECK (contains (connection.text ("get_project_overview"),
+                     "\n- user/k on trk-drums (the user's own, in C:\\Kits\\k; Mine): kick. Its files have changed since it loaded, but couldn't be "
+                     "loaded again, so the version that loaded before plays on: libsamplerate can't convert from 44100 Hz to 40 Hz\n"));
+}
+
 TEST_CASE ("read_clip gives the stored text verbatim, in a block of its own")
 {
     Fixture fixture;
@@ -980,10 +1009,12 @@ namespace
         void jumpTo (notes::Ticks position) override { playhead = position; }
         void loopChanged() override {}
         commands::PlayProgress playProgress() const override { return progress; }
+        std::optional<double> audioStalledFor() const override { return stalled; }
 
         bool playing = false;
         notes::Ticks playhead = 0;
         commands::PlayProgress progress;
+        std::optional<double> stalled;
     };
 
     struct ToolMeter final : commands::OutputMeter
@@ -1167,6 +1198,31 @@ TEST_CASE ("transport: settings in order, its state with no arguments, and the o
     CHECK (client.text ("transport", { { "loop_region", "whole song" } }).starts_with ("loop region cleared, was 2.1 to 3.1"));
 
     fixture.bus.setOutputMeter (nullptr);
+    fixture.bus.setTransport (nullptr);
+}
+
+// PR #2's review, finding 2: playing, but the device has asked for no audio
+// in a while (EditSync::audioStalledFor).
+TEST_CASE ("review 2: transport says when audio isn't reaching the device while it plays")
+{
+    Fixture fixture;
+    auto client = fixture.connectAs ("session-1");
+    ToolTransport transport;
+    fixture.bus.setTransport (&transport);
+    REQUIRE (client.text ("transport", { { "action", "play" } }).starts_with ("playing"));
+
+    transport.playhead = 960;
+    CHECK (client.text ("transport") == "Transport: playing the whole song, 1.1 to 3.1, on a loop; the playhead is at 1.2.\n"
+                                        "Output: nothing has played since Hocket started.");
+
+    transport.stalled = 3.4;
+    const auto text = client.text ("transport");
+    CHECK (text == "Transport: playing the whole song, 1.1 to 3.1, on a loop; the playhead is at 1.2. But audio isn't reaching the device: it has "
+                   "asked for none in 3 s (unplugged, or its driver stopped?), so nothing is heard and the playhead isn't moving. Changes are kept, "
+                   "and play once it asks again; a stop and play may get it going.\n"
+                   "Output: nothing has played since Hocket started.");
+    CHECK (contains (client.text ("get_project_overview"), "But audio isn't reaching the device: it has asked for none in 3 s"));
+
     fixture.bus.setTransport (nullptr);
 }
 

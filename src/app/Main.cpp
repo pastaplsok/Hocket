@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <functional>
@@ -445,6 +446,7 @@ namespace
         std::optional<hocket::storage::WatchedFolder> watched;
         std::string deviceWhilePlaying; // the device's description, as of the last check
         bool stopReported = false;
+        bool stallReported = false;
 
         void timerCallback() override
         {
@@ -459,6 +461,7 @@ namespace
             try
             {
                 reportStopByItself();
+                reportStall();
                 api.checkIdle();
                 pollWatcher();
 
@@ -498,6 +501,29 @@ namespace
                                                                       "audio device is plugged in, unplugged, or reset by its driver");
 
             std::cerr << "Playback stopped by itself: " << why << ". An API client's transport play starts it again; Ctrl+C quits."
+                      << std::endl;
+        }
+
+        // Once per stall: the transport plays, but the device has asked for no
+        // audio in about 2 s (SPEC §9), so it isn't taken for silence.
+        void reportStall()
+        {
+            const auto stalled = sync.audioStalledFor();
+
+            if (! stalled)
+            {
+                stallReported = false;
+                return;
+            }
+
+            if (stallReported)
+                return;
+
+            stallReported = true;
+            std::cerr << "Playing, but audio isn't reaching the device: it has asked for none in " << std::lround (*stalled) << " s ("
+                      << (device.description().empty() ? std::string ("no device is open") : device.description())
+                      << "). Unplugged, or its driver stopped? Changes are kept, and play once it asks again; an API client's transport "
+                         "stop and play may get it going; Ctrl+C quits."
                       << std::endl;
         }
 
@@ -738,6 +764,7 @@ namespace
 
         const auto loadStarted = std::chrono::steady_clock::now();
         hocket::engine::EditSync sync (engine, bus, &kitLibrary);
+        sync.setNotices ([] (const std::string& notice) { std::cerr << notice << std::endl; });
 
         while (! kitLibrary.waitUntilIdle (std::chrono::milliseconds (20)))
             if (stoppedBeforePlaying (", while the kits were loading"))

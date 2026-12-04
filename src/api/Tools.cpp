@@ -207,6 +207,10 @@ namespace
         if (found.kit == nullptr)
             return doubleQuoted (kitName) + " on " + track.id + ": " + found.problem + ", so the track is silent";
 
+        // Installed, but it couldn't be loaded: as if missing (SPEC §8.4).
+        if (! found.kit->loaded.failed.empty())
+            return doubleQuoted (kitName) + " on " + track.id + ": it couldn't be loaded: " + found.kit->loaded.failed + ", so the track is silent";
+
         const auto& kit = *found.kit;
         auto text = kit.name + " on " + track.id + " (" + kits::KitCatalog::describeSource (kit) + "; " + kit.manifest.description + "): ";
 
@@ -238,6 +242,9 @@ namespace
         // What its files on disk, and loading them, say.
         if (! kit.problem.empty())
             text += ". Its files have changed since it loaded, but can't be used as they are, so the version that loaded plays on: " + kit.problem;
+        else if (! kit.loaded.reloadFailed.empty())
+            text += ". Its files have changed since it loaded, but couldn't be loaded again, so the version that loaded before plays on: "
+                  + kit.loaded.reloadFailed;
 
         for (std::size_t i = 0; i < kit.loaded.problems.size(); ++i)
             text += (i == 0 ? ". Loading it found: " : "; ") + kit.loaded.problems[i];
@@ -307,6 +314,10 @@ namespace
 
         if (found.kit == nullptr)
             return "None of these notes sound: " + found.problem + ", so " + track.id + " is silent.";
+
+        if (! found.kit->loaded.failed.empty())
+            return "None of these notes sound: kit " + doubleQuoted (found.kit->name) + " couldn't be loaded: " + found.kit->loaded.failed + ", so " + track.id
+                 + " is silent.";
 
         std::map<int, std::pair<notes::Accidental, std::size_t>> silent; // pitch -> spelling, count
 
@@ -400,7 +411,18 @@ namespace
                         + position (project, range.end) + (settings.looping ? ", on a loop" : ", once (loop is off)");
 
         if (*playing)
-            return "Transport: playing " + what + "; the playhead is at " + position (project, bus.currentTransport()->playheadPosition()) + ".";
+        {
+            const auto* transport = bus.currentTransport();
+            auto text = "Transport: playing " + what + "; the playhead is at " + position (project, transport->playheadPosition()) + ".";
+
+            // The device has stopped asking for audio, though the transport plays (SPEC §6.4).
+            if (const auto stalled = transport->audioStalledFor())
+                text += " But audio isn't reaching the device: it has asked for none in " + playedTimeText (*stalled)
+                      + " (unplugged, or its driver stopped?), so nothing is heard and the playhead isn't moving. Changes are kept, and play "
+                        "once it asks again; a stop and play may get it going.";
+
+            return text;
+        }
 
         return "Transport: stopped. Play plays " + what + ", from " + position (project, commands::startPosition (project, settings)) + ".";
     }

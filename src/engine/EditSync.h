@@ -16,6 +16,44 @@
 // While a loop region plays once, the Edit's clips end at the region's end
 // (clipsEndBy), so nothing after it is heard; otherwise the Edit is the model.
 //
+// During playback, a command's changes reach the Edit together, and only once
+// the graph Tracktion last built has played a block; changes that come before
+// then wait, and go in together (SPEC §3.3). Tracktion builds each graph
+// against the last one it built, played or not, and what a graph is to do
+// once it does when it first plays: a clip's player ends the notes a rewrite
+// took away, and a track's ends those of a clip taken out. Built over one
+// that never played, those note-offs were lost, and the notes stayed on
+// (several requests in one audio block). So every graph EditSync has Tracktion
+// build during playback waits for the last to play, but for a jump's (a seek,
+// a play, a wrap), and those after one before a block has played: the jump's
+// block sends every plugin all-notes-off (Tracktion's PluginNode), whichever
+// graph plays it, so nothing is lost, and what's waiting goes in with the
+// jump. (A clip's players do share its sounding notes across graphs, but that
+// isn't what covers it: a clip more than 8 beats behind the playhead isn't run
+// at all.) EditSync builds the graph itself (build), at once, after each change
+// it makes to the Edit, so Tracktion's own timer doesn't build over one for
+// those. Tracktion still builds by itself, with no stop or jump, when a MIDI
+// input or output device changes: outside the gate, and rare.
+//
+// While the device plays no blocks, the gate stays shut and looks less often,
+// and audioStalledFor says so after 2 s. What's thrown while bringing changes
+// in is caught, and they're brought in again (bringInLine).
+//
+// A note sounds only when the playhead reaches its start (SPEC §3.3), but
+// Tracktion's players strike the notes a clip has sounding where the playhead
+// is when the clip's player is new (a clip added or remade) or the playhead
+// jumps. So those notes are left out of the Edit (heldNotes) until a block
+// has played without them, then put back (settle): notes added to a clip the
+// graph already has wait for their starts. For a clip made during playback,
+// that's its notes sounding anywhere the playhead may be before the graph
+// has the clip; for a wrap (updateLoop), those where it lands.
+//
+// A clip taken out during playback is emptied first, so its own player ends
+// the notes it has sounding, and leaves the Edit once a block has played
+// (endingClips), so the graph without it has nothing left to do. So is one
+// moved, or cut short so it ends behind the playhead, which is then made
+// anew (syncClip).
+//
 // Message thread only, like the bus.
 
 #include "core/commands/CommandBus.h"
@@ -26,12 +64,15 @@
 #include <tracktion_engine/tracktion_engine.h>
 
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace hocket::engine
 {
@@ -65,6 +106,50 @@ namespace hocket::engine
         // The longest this has held JUCE's audio callback lock, during which
         // no audio block can start (CLAUDE.md): for the stress tests.
         std::chrono::steady_clock::duration longestAudioLockHold() const { return longestLockHold; }
+
+        // A note of a clip: its start in the clip, and its pitch, which
+        // together say which (SPEC §5.4).
+        struct HeldNote
+        {
+            notes::Ticks start = 0;
+            int pitch = 0;
+
+            friend bool operator== (const HeldNote&, const HeldNote&) = default;
+        };
+
+        // The notes left out of the Edit's clips, by clip ID, until a block
+        // has played without them, and the stretches of the song where the
+        // playhead was, or would be, when they were: each held note sounds
+        // somewhere in one of them (its start before the stretch's end, its
+        // end after the stretch's start). For tests (checkEditMatches).
+        const std::map<std::string, std::vector<HeldNote>, std::less<>>& heldNotes() const { return held; }
+        const std::vector<commands::TickRange>& heldWhere() const { return heldStretches; }
+
+        // Clips taken out during playback, emptied, until a block has played
+        // them so: each is named after the clip, with " (ending)". For tests.
+        const std::vector<tracktion::MidiClip::Ptr>& endingClips() const { return ending; }
+
+        // Whether changes the bus has announced are waiting for the graph
+        // Tracktion last built to play a block. For tests.
+        bool changesWaiting() const { return waiting.any(); }
+
+        // Where to say what goes wrong that no command's result can: --play
+        // prints it.
+        void setNotices (std::function<void (const std::string&)> notices) { notify = std::move (notices); }
+
+        // While playing: how long the device has gone without playing a block,
+        // once that's long enough to say audio isn't reaching it (2 s); none
+        // otherwise. --play says so, and the transport's status.
+        std::optional<double> audioStalledFor() const override;
+
+        // How often the gate's timer looks whether changes may go in, in
+        // milliseconds; 0 when it isn't running. For tests.
+        int gateTimerIntervalMs() const { return gateTimer.isTimerRunning() ? gateTimer.getTimerInterval() : 0; }
+
+        // For tests: called with a track's or clip's ID as it's about to be
+        // brought in line with the model; it may throw, as Tracktion can when
+        // it runs out of memory.
+        void setSyncFaultForTests (std::function<void (const std::string&)> fault) { syncFault = std::move (fault); }
 
     private:
         // A Hocket track in the Edit, the plugins its devices made, by device
@@ -118,7 +203,12 @@ namespace hocket::engine
         {
         public:
             explicit ProgressTimer (EditSync& owner) : sync (owner) {}
-            void timerCallback() override { sync.sampleProgress(); }
+
+            void timerCallback() override
+            {
+                sync.sampleProgress();
+                sync.lookForBlocks();
+            }
 
         private:
             EditSync& sync;
@@ -128,12 +218,156 @@ namespace hocket::engine
         ProgressTimer progressTimer { *this };
         std::optional<commands::PlayheadWrap> lastWrap; // for takeWrap
 
+        // Notes left out of the Edit (holdNotesSounding), and clips taken out
+        // during playback, emptied (removeClip), until a block has played
+        // since: settle puts them back and takes them out.
+        std::map<std::string, std::vector<HeldNote>, std::less<>> held;
+        std::vector<commands::TickRange> heldStretches;
+        std::vector<tracktion::MidiClip::Ptr> ending;
+
+        // What the bus has changed that the Edit doesn't have yet (changed),
+        // by what to bring in line with the model: brought in by catchUp.
+        struct Waiting
+        {
+            std::set<std::string, std::less<>> tracks, clips, files;
+            bool tempo = false;
+            bool clipsEnd = false; // clipsEndBy is to follow the transport settings
+
+            bool any() const { return tempo || clipsEnd || ! tracks.empty() || ! clips.empty() || ! files.empty(); }
+        };
+
+        Waiting waiting;
+
+        // The gate: whether the graph Tracktion last built during playback
+        // may not have played a block yet, from which block it has once that
+        // one has started (a sample of the playhead's reference count), and
+        // the count when it was built. And whether the playhead has jumped
+        // since: then another graph may be built over it.
+        bool builtUnplayed = false;
+        juce::Range<std::int64_t> builtDuring;
+        std::int64_t playedFrom = 0;
+        bool jumpedSince = false;
+
+        class GateTimer final : public juce::Timer
+        {
+        public:
+            explicit GateTimer (EditSync& owner) : sync (owner) {}
+            void timerCallback() override { sync.catchUp(); }
+
+        private:
+            EditSync& sync;
+        };
+
+        GateTimer gateTimer { *this };
+
+        std::function<void (const std::string&)> notify;
+        std::function<void (const std::string&)> syncFault; // for tests
+
+        // Whether the last try at bringing the Edit in line with the model
+        // threw: said once, until a try succeeds.
+        bool failing = false;
+
+        // Runs `work`, which brings the Edit in line with the model. Nothing
+        // it throws gets past this (Tracktion out of memory, say), so a
+        // change is never dropped and a timer never ends the process: every
+        // track and clip the Edit or the model has is marked waiting, so a
+        // later pass brings whatever was left half done back in line; it's
+        // said once (setNotices); and the gate's timer tries again. Each place
+        // the bus, the transport or a timer calls in brings changes in
+        // through this.
+        template <typename Work>
+        void bringInLine (Work&& work);
+        void failedToBringIn (const std::string& why);
+
+        // Keeps the gate's timer going while anything waits, at the pace it
+        // should look, and stops it when nothing does.
+        void scheduleGate();
+
+        // The device's blocks, as the playhead's reference range counts them:
+        // where the last one seen started, and when it was first seen; a
+        // start of -1 before one has been.
+        struct BlocksSeen
+        {
+            std::int64_t start = -1;
+            std::chrono::steady_clock::time_point at {};
+        };
+
+        BlocksSeen blocksSeen;
+
+        // Notes a block that has started since the last look: at each look
+        // of the gate's timer, and of the progress timer while playing.
+        void lookForBlocks();
+
+        // While playing: how long since the last block seen started, when no
+        // other has since; zero otherwise.
+        std::chrono::steady_clock::duration withoutBlocks() const;
+
+        using HeldByClip = std::map<std::string, std::vector<HeldNote>, std::less<>>;
+
+        // Adds to `held`, and to `taken`, the notes in the Edit's clips (or
+        // only `onlyClip`) sounding anywhere in `where` (their start before
+        // its end, their end after its start). The caller rewrites the clips.
+        void holdNotesSounding (commands::TickRange where, HeldByClip& taken, const std::string* onlyClip = nullptr);
+
+        // The stretches of the song the playhead may play in the next moment,
+        // within its loop: where a clip made now may first be played.
+        std::vector<commands::TickRange> placesAhead (tracktion::graph::PlayHead&, double sampleRate) const;
+
+        // Puts these held notes back in the Edit. The caller builds.
+        void releaseHeldNotes (const HeldByClip& notes);
+
+        // After a command's changes, the transport's, and on a timer while
+        // anything waits: brings what's waiting into the Edit, and settles,
+        // when the gate allows, and builds. Stopped, it always does.
+        void catchUp();
+
+        // Brings what's waiting into the Edit; the tempo only with `tempo`.
+        // The caller builds.
+        void bringWaitingIn (bool tempo = true);
+
+        // Puts all held notes back and takes the emptied clips out. Only once
+        // a block has played since they were held or emptied (or stopped),
+        // and the caller builds.
+        void settle();
+
+        // Stopped: brings everything in, settles, and builds.
+        void settleStopped();
+
+        // Has Tracktion build the graph now, from the changes made to the
+        // Edit, and notes when for the gate. During playback, only when the
+        // gate allows (mayBuild) or before a jump.
+        void build();
+
+        // Whether the graph Tracktion last built has played a block, or isn't
+        // playing; and whether another may be built over it now: also once
+        // the playhead has jumped since it was built.
+        bool lastBuildHasPlayed() const;
+        bool mayBuild() const { return jumpedSince || lastBuildHasPlayed(); }
+
+        // After a jump this made, while the audio callback lock was held and
+        // `next` the playhead's reference range: settling waits for the
+        // jump's block to have played.
+        void noteJump (juce::Range<std::int64_t> next);
+
+        // The device's block size, in samples.
+        int blockSize() const;
+
+        // This clip's held notes, or nullptr.
+        const std::vector<HeldNote>* heldIn (const std::string& clipId) const;
+
+        // During playback: whether the Edit's clip reaches past the playhead,
+        // and ending at `end` it wouldn't.
+        bool cutBehindPlayhead (const tracktion::MidiClip&, tracktion::BeatPosition end) const;
+
         void sampleProgress();           // adds what has played to progress.ticks, and takes a new baseline
         void takeProgressBaseline();
         notes::Ticks ticksPlayed() const; // progress.ticks and what has played since the baseline
         notes::Ticks ticksAt (std::int64_t samplePosition, double sampleRate) const;
 
+        // Notes a change for catchUp, and changesDone takes a command's
+        // changes together.
         void changed (const commands::Change&);
+        void changesDone();
 
         // Each brings one thing in the Edit in line with the model: makes it,
         // changes it, or removes it.
@@ -176,9 +410,9 @@ namespace hocket::engine
 
         // Cuts the Edit's clips short at `end`, leaving out those that start
         // at or after it, or with none gives them back their own ends. Only
-        // clips that reach past either end are synced, and Tracktion's graph
-        // is rebuilt at once: play starts with the graph it has, and while
-        // playing, the playhead mustn't reach the end first.
+        // clips that reach past either end are synced. The caller builds, at
+        // once: play starts with the graph Tracktion has, and while playing,
+        // the playhead mustn't reach the end first.
         void setClipsEnd (std::optional<notes::Ticks> end);
 
         // The playhead and the sample rate it counts in; none before the
