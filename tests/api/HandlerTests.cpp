@@ -636,6 +636,35 @@ TEST_CASE ("the overview says where each track's kit came from, and which of the
     CHECK (contains (overview, "\nInstalled kits: electronic (bundled, 3 pieces), user/dusty-909 (the user's, 3 pieces), user/loud (the user's, 2 pieces).\n"));
 }
 
+// PR #2's review, finding 4: a kit whose change couldn't be loaded at all
+// plays the version that loaded before, and the overview says so, not that
+// the track is silent.
+TEST_CASE ("review 4: the overview says a kit whose change couldn't be loaded plays the version that loaded before")
+{
+    kits::KitCatalog catalog;
+    kits::Kit kit { "user/k", kits::Source::user, pathFromUtf8 ("C:\\Kits\\k"), { "Mine", { kits::Piece { "kick", 36, "kick.wav", 0.0 } }, {} } };
+    kit.loaded.reloadFailed = "libsamplerate can't convert from 44100 Hz to 40 Hz";
+    catalog.add (std::move (kit));
+
+    project::Project project;
+    project::Track track { "trk-drums", "Drums", project::TrackType::drums, { { "dev-drums-kit", project::DeviceType::drumSampler, "user/k" } }, {} };
+    track.drumMap.add ("kick", 36);
+    project.tracks.push_back (std::move (track));
+
+    commands::CommandBus bus (std::move (project));
+    bus.setKitCatalog (&catalog);
+    api::HandlerOptions handlerOptions;
+    handlerOptions.token = token;
+    api::Handler handler (bus, std::move (handlerOptions));
+    handler.connectionOpened (1);
+    Connection connection { handler, 1 };
+    REQUIRE (connection.hello().contains ("result"));
+
+    CHECK (contains (connection.text ("get_project_overview"),
+                     "\n- user/k on trk-drums (the user's own, in C:\\Kits\\k; Mine): kick. Its files have changed since it loaded, but couldn't be "
+                     "loaded again, so the version that loaded before plays on: libsamplerate can't convert from 44100 Hz to 40 Hz\n"));
+}
+
 TEST_CASE ("read_clip gives the stored text verbatim, in a block of its own")
 {
     Fixture fixture;

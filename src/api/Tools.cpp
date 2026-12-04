@@ -242,6 +242,9 @@ namespace
         // What its files on disk, and loading them, say.
         if (! kit.problem.empty())
             text += ". Its files have changed since it loaded, but can't be used as they are, so the version that loaded plays on: " + kit.problem;
+        else if (! kit.loaded.reloadFailed.empty())
+            text += ". Its files have changed since it loaded, but couldn't be loaded again, so the version that loaded before plays on: "
+                  + kit.loaded.reloadFailed;
 
         for (std::size_t i = 0; i < kit.loaded.problems.size(); ++i)
             text += (i == 0 ? ". Loading it found: " : "; ") + kit.loaded.problems[i];

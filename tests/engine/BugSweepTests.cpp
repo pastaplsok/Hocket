@@ -903,7 +903,7 @@ TEST_CASE ("review 3: a change that can't be brought in is said once, still wait
 // the track silent, though the version that loaded before plays on. At 40 Hz
 // (a device rate no one uses, but one the converter takes from 8 kHz), a
 // sample at 8 kHz converts and one at 44.1 kHz can't.
-TEST_CASE ("review 4: a kit's reload that can't be loaded says the version that loaded before plays on" * doctest::should_fail())
+TEST_CASE ("review 4: a kit's reload that can't be loaded says the version that loaded before plays on")
 {
     Kits kits;
     kits.write ("k", { { "kick", kick, { tone (800, 0.05, 0.5f) } } }, 8000.0);

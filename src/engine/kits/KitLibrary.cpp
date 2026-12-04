@@ -376,6 +376,25 @@ void KitLibrary::deliverDone()
         if (found == entries.end() || found->second.latestJob != result.job)
             continue;
 
+        // A reload that couldn't be loaded at all: the version that loaded
+        // before plays on, so its report stands, saying why the change didn't
+        // load, rather than that the kit is silent (PR #2's review, finding 4).
+        if (! result.report.failed.empty() && found->second.delivered)
+        {
+            if (const auto* kit = catalog.find (result.kitName).kit)
+            {
+                auto report = kit->loaded;
+                report.reloadFailed = result.report.failed;
+                catalog.setLoadReport (result.kitName, std::move (report));
+            }
+
+            if (notify)
+                notify ("kit " + inQuotes (result.kitName) + " changed, but couldn't be loaded again: " + result.report.failed
+                        + ", so the version that loaded before plays on");
+
+            continue;
+        }
+
         catalog.setLoadReport (result.kitName, result.report);
 
         if (! result.complete && found->second.delivered)

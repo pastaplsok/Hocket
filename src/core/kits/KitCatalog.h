@@ -50,6 +50,11 @@ namespace hocket::kits
         // it were missing; empty when it loaded.
         std::string failed;
 
+        // Why its files, changed since it loaded, couldn't be loaded again,
+        // so the version that loaded before plays on (and the rest of this
+        // report is that version's); empty otherwise.
+        std::string reloadFailed;
+
         bool operator== (const LoadReport&) const = default;
     };
 
