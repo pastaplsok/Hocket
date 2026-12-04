@@ -78,6 +78,11 @@ namespace hocket::commands
         // was last asked, if any, and forgets it.
         virtual std::optional<PlayheadWrap> takeWrap() { return {}; }
 
+        // While playing: how long, in seconds, the audio device has gone
+        // without playing a block, once that's long enough to say audio isn't
+        // reaching it; none otherwise.
+        virtual std::optional<double> audioStalledFor() const { return {}; }
+
         // Plays playRange from startPosition, on a loop or once, as the bus's
         // settings say; never called while playing.
         virtual void play() = 0;

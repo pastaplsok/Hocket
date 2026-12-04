@@ -362,4 +362,41 @@ namespace hocket::testing
 
         return text;
     }
+
+    //==============================================================================
+    // The stuck-note check (SPEC §3.3; PR #2's review): a MidiRecorder first
+    // on every track of the Edit, and no note left on that the model doesn't
+    // have sounding where the playhead is. Tracks come and go with commands,
+    // so the recorders are put back at points where nothing waits (place).
+    class StuckNotes
+    {
+    public:
+        // Puts a recorder first on each track that hasn't one there (a device
+        // put ahead of one would be heard through instead, so it's replaced).
+        // When that changes the Edit, it plays two blocks first, so the graph
+        // EditSync last built has played, has Tracktion build the new one,
+        // and plays two more, so EditSync's next build finds it played too.
+        // Call it with nothing waiting (letChangesIn).
+        void place (FakeAudioDevice&, engine::EditSync&);
+
+        // A line for each note a recorder heard left on that its track in the
+        // model doesn't have sounding within three blocks of the playhead,
+        // with its history; empty when there are none, and while stopped. A
+        // note held back, or waiting for its start, may be off.
+        std::string check (engine::EditSync&, const commands::CommandBus&);
+
+        int tracksChecked = 0; // with a recorder first on them
+        int notesSounding = 0; // left on, and sounding in the model: what a check had to tell apart
+
+    private:
+        struct Entry
+        {
+            tracktion::AudioTrack::Ptr track;
+            tracktion::Plugin::Ptr recorder;
+        };
+
+        std::vector<Entry> recorders;
+
+        MidiRecorder* firstOn (tracktion::AudioTrack&) const;
+    };
 }

@@ -1,6 +1,8 @@
 #include "EngineTesting.h"
 #include "StackSampler.h"
 
+#include <tracktion_graph/tracktion_graph.h>
+
 #include <doctest/doctest.h>
 
 #include <algorithm>
@@ -8,6 +10,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <set>
 #include <string_view>
 #include <tuple>
 #include <typeinfo>
@@ -133,6 +136,125 @@ int letChangesIn (FakeAudioDevice& device, engine::EditSync& sync)
 
     CHECK_FALSE (sync.changesWaiting());
     return played;
+}
+
+//==============================================================================
+MidiRecorder* StuckNotes::firstOn (tracktion::AudioTrack& track) const
+{
+    for (const auto& entry : recorders)
+        if (entry.track.get() == &track && track.pluginList.indexOf (entry.recorder.get()) == 0)
+            return dynamic_cast<MidiRecorder*> (entry.recorder.get());
+
+    return nullptr;
+}
+
+void StuckNotes::place (FakeAudioDevice& device, engine::EditSync& sync)
+{
+    auto& edit = sync.edit();
+    const auto tracks = tracktion::getAudioTracks (edit);
+    std::erase_if (recorders, [&tracks] (const Entry& entry) { return ! tracks.contains (entry.track.get()); });
+
+    std::vector<int> missing;
+
+    for (int i = 0; i < tracks.size(); ++i)
+        if (firstOn (*tracks[i]) == nullptr)
+            missing.push_back (i);
+
+    if (missing.empty())
+        return;
+
+    // Tracktion builds over the graph EditSync last built: played first.
+    device.play (2 * FakeAudioDevice::blockSize);
+
+    for (const auto i : missing)
+    {
+        auto* track = tracks[i];
+
+        for (auto entry = recorders.begin(); entry != recorders.end();)
+        {
+            if (entry->track.get() == track)
+            {
+                entry->recorder->deleteFromParent();
+                entry = recorders.erase (entry);
+            }
+            else
+            {
+                ++entry;
+            }
+        }
+
+        auto& recorder = MidiRecorder::addTo (edit, i);
+        recorders.push_back ({ tracktion::AudioTrack::Ptr (track), tracktion::Plugin::Ptr (&recorder) });
+    }
+
+    edit.getUndoManager().clearUndoHistory();
+    edit.dispatchPendingUpdatesSynchronously();
+    device.play (2 * FakeAudioDevice::blockSize);
+}
+
+std::string StuckNotes::check (engine::EditSync& sync, const commands::CommandBus& bus)
+{
+    auto& edit = sync.edit();
+    auto* context = edit.getTransport().getCurrentPlaybackContext();
+
+    if (context == nullptr || ! edit.getTransport().isPlaying())
+        return {};
+
+    const auto& project = bus.project();
+    const auto& settings = bus.transportSettings();
+    const auto played = commands::playRange (project, settings);
+
+    // Played once, the clips end by the end of what plays (EditSync::clipsEndBy).
+    const auto endBy = settings.looping ? std::numeric_limits<notes::Ticks>::max() : played.end;
+    const auto beats = edit.tempoSequence.toBeats (tracktion::TimePosition::fromSamples (context->getNodePlayHead()->getPosition(), context->getSampleRate()));
+    const auto at = static_cast<notes::Ticks> (std::llround (beats.inBeats() * static_cast<double> (notes::ticksPerQuarterNote)));
+    const auto ticksPerSecond = project.tempo / 60.0 * static_cast<double> (notes::ticksPerQuarterNote);
+    const auto slop = static_cast<notes::Ticks> (std::ceil (3.0 * FakeAudioDevice::blockSize / FakeAudioDevice::sampleRate * ticksPerSecond)) + 1;
+    const auto tracks = tracktion::getAudioTracks (edit);
+    std::string found;
+
+    for (std::size_t i = 0; i < project.tracks.size() && static_cast<int> (i) < tracks.size(); ++i)
+    {
+        auto* recorder = firstOn (*tracks[static_cast<int> (i)]);
+
+        if (recorder == nullptr)
+            continue;
+
+        ++tracksChecked;
+        const auto& track = project.tracks[i];
+        std::set<int> sounding;
+
+        // Here, or a pass of the loop either side: the playhead may have just wrapped.
+        for (const auto near : { at, at + played.length(), at - played.length() })
+        {
+            for (const auto& clip : track.clips)
+            {
+                const auto clipEndsAt = std::min (project::clipEnd (project, clip), endBy);
+
+                for (const auto& note : project::notesOf (project, clip).notes)
+                {
+                    const auto start = clip.start + note.start;
+                    const auto end = std::min (start + note.length, clipEndsAt);
+
+                    if (start <= near + slop && end > near - slop)
+                        sounding.insert (note.pitch);
+                }
+            }
+        }
+
+        const auto events = recorder->recorded();
+
+        for (const auto note : notesLeftOn (events))
+        {
+            if (sounding.contains (note))
+                ++notesSounding;
+            else
+                found += track.id + ": note " + std::to_string (note) + " left on at tick " + std::to_string (at) + " (what plays: "
+                       + std::to_string (played.start) + " to " + std::to_string (played.end) + "); " + historyOf (note, events) + "\n";
+        }
+    }
+
+    return found;
 }
 
 void checkEditMatches (engine::EditSync& sync, const commands::CommandBus& bus)

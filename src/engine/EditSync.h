@@ -123,6 +123,24 @@ namespace hocket::engine
         // Tracktion last built to play a block. For tests.
         bool changesWaiting() const { return waiting.any(); }
 
+        // Where to say what goes wrong that no command's result can: --play
+        // prints it.
+        void setNotices (std::function<void (const std::string&)> notices) { notify = std::move (notices); }
+
+        // While playing: how long the device has gone without playing a block,
+        // once that's long enough to say audio isn't reaching it (about 2 s);
+        // none otherwise.
+        std::optional<double> audioStalledFor() const override { return {}; }
+
+        // How often the gate's timer looks whether changes may go in, in
+        // milliseconds; 0 when it isn't running. For tests.
+        int gateTimerIntervalMs() const { return gateTimer.isTimerRunning() ? gateTimer.getTimerInterval() : 0; }
+
+        // For tests: called with a track's or clip's ID as it's about to be
+        // brought in line with the model; it may throw, as Tracktion can when
+        // it runs out of memory.
+        void setSyncFaultForTests (std::function<void (const std::string&)> fault) { syncFault = std::move (fault); }
+
     private:
         // A Hocket track in the Edit, the plugins its devices made, by device
         // ID, and the gain stage that plays its mix, after them.
@@ -226,6 +244,9 @@ namespace hocket::engine
         };
 
         GateTimer gateTimer { *this };
+
+        std::function<void (const std::string&)> notify;
+        std::function<void (const std::string&)> syncFault; // for tests
 
         using HeldByClip = std::map<std::string, std::vector<HeldNote>, std::less<>>;
 

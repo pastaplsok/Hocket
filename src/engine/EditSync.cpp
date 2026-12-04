@@ -574,6 +574,9 @@ juce::CriticalSection& EditSync::audioCallbackLock() const
 
 void EditSync::syncTrack (const std::string& trackId)
 {
+    if (syncFault)
+        syncFault (trackId);
+
     const auto& project = bus.project();
     const auto* source = hocket::project::findTrack (project, trackId);
 
@@ -781,6 +784,9 @@ void EditSync::removeTrack (const std::string& trackId)
 
 void EditSync::syncClip (const std::string& clipId)
 {
+    if (syncFault)
+        syncFault (clipId);
+
     const auto& project = bus.project();
     const hocket::project::Track* sourceTrack = nullptr;
     const auto* source = hocket::project::findClip (project, clipId, &sourceTrack);

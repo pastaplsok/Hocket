@@ -6,10 +6,12 @@
 
 #include <doctest/doctest.h>
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <functional>
 #include <iterator>
+#include <stdexcept>
 #include <thread>
 
 using namespace hocket;
@@ -423,4 +425,501 @@ TEST_CASE ("sweep: a drum sampler whose kit library has ended plays nothing, and
     CHECK (sampler.kitRate() == 48000.0);
     sampler.setKit (nullptr, "user/k");
     CHECK (sampler.kitName() == "user/k");
+}
+
+//==============================================================================
+// PR #2's review (2026-12-04). The gate held: these two, from its throwaway
+// tests, pass as the code is, and stay as tests of a track and a clip
+// removed and back under the same ID inside one batch.
+namespace
+{
+    void runMessages (int milliseconds) { juce::MessageManager::getInstance()->runDispatchLoopUntil (milliseconds); }
+
+    // The first sample at or after `from` where `note` is ended (a note-off,
+    // or all notes off), or -1.
+    std::int64_t endedAt (const std::vector<MidiRecorder::Event>& events, int note, std::int64_t from)
+    {
+        for (const auto& e : events)
+            if (e.sample >= from && ((e.note == note && ! e.on) || e.note < 0))
+                return e.sample;
+
+        return -1;
+    }
+}
+
+TEST_CASE ("review: a track removed and brought back by undo in one batch, its sounding clip removed with them, ends the note")
+{
+    commands::CommandBus bus (makeProject ({
+        makeTrack ("trk-lead", "Lead", { makeClip ("clp-lead", 0, "@length 2bar\n\n1.1 E3 1/1 v100\n") }),
+        makeTrack ("trk-bass", "Bass", { makeClip ("clp-bass", 0, "@length 2bar\n\n2.1 C2 1/4 v100\n") }),
+    }));
+
+    FakeAudioDevice device;
+    engine::EditSync sync (testEngine(), bus);
+    auto& lead = MidiRecorder::addTo (sync.edit(), 0);
+    sync.edit().dispatchPendingUpdatesSynchronously();
+    REQUIRE (timedPlay (bus, lee).ok);
+    device.play (quarter); // 1.2: E3 sounding
+
+    // In at once, so the gate is shut for the rest.
+    REQUIRE (bus.execute (commands::WriteClip { "clp-bass", "@length 2bar\n\n2.1 C2 1/4 v100\n2.2 D2 1/4 v100\n" }, claude).ok);
+    CHECK_FALSE (sync.changesWaiting());
+    REQUIRE (bus.execute (commands::RemoveTrack { "trk-lead" }, claude).ok);
+    CHECK (sync.changesWaiting());
+    REQUIRE (bus.undo (claude, commands::UndoScope::anyAuthor).ok);
+    REQUIRE (bus.execute (commands::RemoveClip { "clp-lead" }, claude).ok);
+
+    letChangesIn (device, sync);
+    checkEditMatches (sync, bus);
+    letEditSettle (device, sync);
+    checkEditMatches (sync, bus);
+    device.play (barSamples - quarter - 20 * blockSize);
+
+    const auto events = lead.recorded();
+    INFO (historyOf (e3, events));
+    CHECK (notesLeftOn (events).empty());
+}
+
+TEST_CASE ("review: a sounding clip removed and added again under its ID on another track in one batch: the old note ends, the new one waits for its start")
+{
+    commands::CommandBus bus (makeProject ({
+        makeTrack ("trk-lead", "Lead", { makeClip ("clp-a", 0, "@length 2bar\n\n1.1 E3 1/1 v100\n") }),
+        makeTrack ("trk-bass", "Bass", { makeClip ("clp-bass", 0, "@length 2bar\n\n2.1 C2 1/4 v100\n") }),
+        makeTrack ("trk-pad", "Pad", {}),
+    }));
+
+    FakeAudioDevice device;
+    engine::EditSync sync (testEngine(), bus);
+    auto& lead = MidiRecorder::addTo (sync.edit(), 0);
+    auto& pad = MidiRecorder::addTo (sync.edit(), 2);
+    sync.edit().dispatchPendingUpdatesSynchronously();
+    REQUIRE (timedPlay (bus, lee).ok);
+    device.play (quarter);
+
+    REQUIRE (bus.execute (commands::WriteClip { "clp-bass", "@length 2bar\n\n2.1 C2 1/4 v100\n2.2 D2 1/4 v100\n" }, claude).ok);
+    REQUIRE (bus.execute (commands::RemoveClip { "clp-a" }, claude).ok);
+    CHECK (sync.changesWaiting());
+    const auto added = bus.execute (commands::AddClip { "trk-pad", "1.1", commands::ClipText { "@length 2bar\n\n1.1 E3 1/1 v100\n" }, "clp-a", {} }, claude);
+    INFO (added.message);
+    REQUIRE (added.ok);
+
+    letChangesIn (device, sync);
+    checkEditMatches (sync, bus);
+    letEditSettle (device, sync);
+    checkEditMatches (sync, bus);
+
+    // Round to the next pass of the two-bar song, and a quarter into it.
+    device.play (2 * barSamples + quarter - device.output().buffer.getNumSamples());
+
+    const auto leadEvents = lead.recorded();
+    const auto padEvents = pad.recorded();
+    INFO ("lead: " << historyOf (e3, leadEvents));
+    INFO ("pad: " << historyOf (e3, padEvents));
+
+    const auto off = endedAt (leadEvents, e3, quarter);
+    CHECK ((off >= 0 && off <= quarter + 16 * blockSize));
+    CHECK (struck (padEvents, e3, quarter, 2 * barSamples - blockSize).empty());
+    const auto atStart = struck (padEvents, e3, 2 * barSamples - blockSize, 2 * barSamples + quarter);
+    CHECK (atStart.size() == 1);
+}
+
+//==============================================================================
+// Review finding 1 (on main before the PR): a clip shortened so it ends before
+// the playhead kept the Tracktion clip, and Tracktion runs a clip's player
+// only until 8 beats past its end, so the note it had sounding was never
+// ended: it sounded on until the next pass reached the clip's start. Such a
+// shortening is handled like a move, whatever the distance. Each case comes
+// at 6.2, where an eight-bar clip has A3 sounding; the song runs to 11.1.
+TEST_CASE ("review 1: a clip shortened to end before the playhead ends the note it had sounding, and one that still ends after it doesn't" * doctest::should_fail())
+{
+    constexpr int a3 = 57;
+    const std::string eightBars = "@length 8bar\n\n1.1 C3 1/1 v100\n2.1 D3 1/1 v100\n3.1 E3 1/1 v100\n4.1 F3 1/1 v100\n"
+                                  "5.1 G3 1/1 v100\n6.1 A3 1/1 v100\n7.1 B3 1/1 v100\n8.1 C4 1/1 v100\n";
+
+    struct Case
+    {
+        const char* what;
+        std::string startText;    // clp-x's file before play
+        std::string write;        // then rewritten to this at 6.2, or with none, the write before play undone
+        bool linked = false;      // clp-y, on trk-pad, plays the same file
+        bool endsNow = true;      // false: A3 sounds on to its end at 7.1
+    };
+
+    const Case cases[] = {
+        { "cut to one bar, ending 20 beats before the playhead", eightBars, "@length 1bar\n\n1.1 C3 1/1 v100\n" },
+        { "cut to five bars, ending a beat before the playhead", eightBars,
+          "@length 5bar\n\n1.1 C3 1/1 v100\n2.1 D3 1/1 v100\n3.1 E3 1/1 v100\n4.1 F3 1/1 v100\n5.1 G3 1/1 v100\n" },
+        { "cut to one bar, with a clip linked to it on another track", eightBars, "@length 1bar\n\n1.1 C3 1/1 v100\n", true },
+        { "a lengthening from one bar to eight undone", "@length 1bar\n\n1.1 C3 1/1 v100\n", {} },
+        { "cut to six bars, still ending after the playhead", eightBars,
+          "@length 6bar\n\n1.1 C3 1/1 v100\n2.1 D3 1/1 v100\n3.1 E3 1/1 v100\n4.1 F3 1/1 v100\n5.1 G3 1/1 v100\n6.1 A3 1/1 v100\n", false, false },
+    };
+
+    for (const auto& c : cases)
+    {
+        const std::string what = c.what;
+        CAPTURE (what);
+
+        const auto x = makeClip ("clp-x", 0, c.startText);
+        std::vector<TestTrack> tracks { makeTrack ("trk-lead", "Lead", { x }),
+                                        makeTrack ("trk-end", "End", { makeClip ("clp-end", 9 * bar, "@length 1bar\n\n1.1 C2 1/16 v100\n") }) };
+
+        if (c.linked)
+            tracks.push_back (makeTrack ("trk-pad", "Pad", { linkedClip ("clp-y", 0, x) }));
+
+        commands::CommandBus bus (makeProject (std::move (tracks)));
+        FakeAudioDevice device;
+        engine::EditSync sync (testEngine(), bus);
+        std::vector<MidiRecorder*> recorders { &MidiRecorder::addTo (sync.edit(), 0) };
+
+        if (c.linked)
+            recorders.push_back (&MidiRecorder::addTo (sync.edit(), 2));
+
+        sync.edit().dispatchPendingUpdatesSynchronously();
+
+        if (c.write.empty())
+            REQUIRE (bus.execute (commands::WriteClip { "clp-x", eightBars }, claude).ok);
+
+        REQUIRE (timedPlay (bus, lee).ok);
+        const auto changeAt = 5 * barSamples + quarter; // 6.2
+        device.play (changeAt);
+
+        const auto result = c.write.empty() ? bus.undo (claude, commands::UndoScope::anyAuthor) : bus.execute (commands::WriteClip { "clp-x", c.write }, claude);
+        INFO (result.message);
+        REQUIRE (result.ok);
+        letChangesIn (device, sync);
+        letEditSettle (device, sync);
+        checkEditMatches (sync, bus);
+        device.play (6 * barSamples + 2 * quarter - device.output().buffer.getNumSamples()); // to 7.3
+
+        for (auto* recorder : recorders)
+        {
+            const auto events = recorder->recorded();
+            INFO (historyOf (a3, events));
+            const auto off = endedAt (events, a3, changeAt);
+
+            if (c.endsNow)
+                CHECK ((off >= 0 && off <= changeAt + 16 * blockSize));
+            else
+                CHECK (std::abs (off - 6 * barSamples) <= blockSize); // at its own end, 7.1
+
+            CHECK (struck (events, a3, changeAt, 7 * barSamples).empty()); // not struck again
+            CHECK (notesLeftOn (events).empty());                          // the clip no longer reaches 7.3
+        }
+    }
+}
+
+// A time signature can't do the same: clips keep their length in time, and
+// the bus refuses one they wouldn't be whole bars of, so a clip under the
+// playhead keeps its end, and its note sounds on.
+TEST_CASE ("review 1: a time signature changed during playback leaves the clips' ends, and a note under the playhead sounds on")
+{
+    constexpr int a3 = 57;
+    commands::CommandBus bus (makeProject ({
+        makeTrack ("trk-lead", "Lead", { makeClip ("clp-x", 0, "@length 8bar\n\n1.1 C3 1/1 v100\n2.1 D3 1/1 v100\n3.1 E3 1/1 v100\n4.1 F3 1/1 v100\n"
+                                                                "5.1 G3 1/1 v100\n6.1 A3 1/1 v100\n7.1 B3 1/1 v100\n8.1 C4 1/1 v100\n") }),
+    }));
+
+    FakeAudioDevice device;
+    engine::EditSync sync (testEngine(), bus);
+    auto& lead = MidiRecorder::addTo (sync.edit(), 0);
+    sync.edit().dispatchPendingUpdatesSynchronously();
+    REQUIRE (timedPlay (bus, lee).ok);
+    const auto changeAt = 5 * barSamples + quarter; // 6.2
+    device.play (changeAt);
+
+    const auto refused = bus.execute (commands::SetTimeSignature { "3/4" }, claude);
+    INFO (refused.message);
+    CHECK_FALSE (refused.ok); // eight bars of 4/4 aren't whole bars of 3/4
+
+    REQUIRE (bus.execute (commands::SetTimeSignature { "2/4" }, claude).ok); // sixteen bars of 2/4, as long
+    letChangesIn (device, sync);
+    letEditSettle (device, sync);
+    checkEditMatches (sync, bus);
+    device.play (6 * barSamples - blockSize - device.output().buffer.getNumSamples()); // a block before 7.1
+
+    const auto events = lead.recorded();
+    INFO (historyOf (a3, events));
+    CHECK (endedAt (events, a3, changeAt) < 0);
+    CHECK (struck (events, a3, changeAt, 6 * barSamples).empty());
+    CHECK (notesLeftOn (events) == std::vector<int> { a3 });
+}
+
+//==============================================================================
+// Review finding 2: while the device plays no blocks, the gate stays shut and
+// changes wait, as they should, but its timer looked every millisecond, and
+// nothing said audio wasn't reaching the device.
+namespace
+{
+    // Two tracks holding notes, playing to 1.2; a change taking the bass's
+    // note away goes in at once, and one taking the lead's waits for that
+    // one's graph to play.
+    struct Stalled
+    {
+        commands::CommandBus bus { makeProject ({
+            makeTrack ("trk-lead", "Lead", { makeClip ("clp-lead", 0, "@length 2bar\n\n1.1 E3 1/1 v100\n") }),
+            makeTrack ("trk-bass", "Bass", { makeClip ("clp-bass", 0, "@length 2bar\n\n1.1 C2 1/1 v100\n") }),
+        }) };
+
+        FakeAudioDevice device;
+        engine::EditSync sync { testEngine(), bus };
+        MidiRecorder& lead = MidiRecorder::addTo (sync.edit(), 0);
+        MidiRecorder& bass = MidiRecorder::addTo (sync.edit(), 1);
+
+        Stalled()
+        {
+            sync.edit().dispatchPendingUpdatesSynchronously();
+            REQUIRE (timedPlay (bus, lee).ok);
+            device.play (quarter); // 1.2: E3 and C2 sounding
+            REQUIRE (bus.execute (commands::WriteClip { "clp-bass", "@length 2bar\n" }, claude).ok);
+            REQUIRE_FALSE (sync.changesWaiting());
+            REQUIRE (bus.execute (commands::WriteClip { "clp-lead", "@length 2bar\n" }, claude).ok);
+            REQUIRE (sync.changesWaiting());
+        }
+
+        // Blocks again, until the change waiting is in.
+        int playUntilIn()
+        {
+            int blocks = 0;
+
+            for (; sync.changesWaiting() && blocks < 40; ++blocks)
+            {
+                device.play (blockSize);
+                runMessages (2);
+            }
+
+            return blocks;
+        }
+
+        // A while later, nothing left on.
+        void checkAllEnded()
+        {
+            device.play (quarter);
+            runMessages (5);
+            const auto leadEvents = lead.recorded();
+            const auto bassEvents = bass.recorded();
+            INFO ("lead: " << historyOf (e3, leadEvents));
+            INFO ("bass: " << historyOf (36, bassEvents));
+            CHECK (notesLeftOn (leadEvents).empty());
+            CHECK (notesLeftOn (bassEvents).empty());
+        }
+    };
+}
+
+TEST_CASE ("review 2: while the device plays no blocks, changes wait, the gate looks less often, and after 2 s the transport says audio isn't reaching the device" * doctest::should_fail())
+{
+    Stalled s;
+
+    // A moment without blocks: the gate looks less often.
+    runMessages (300);
+    CHECK (s.sync.changesWaiting());
+    CHECK (s.sync.gateTimerIntervalMs() >= 20);
+    CHECK_FALSE (s.sync.audioStalledFor().has_value());
+
+    // About 2 s: the transport says so.
+    runMessages (1900);
+    CHECK (s.sync.changesWaiting());
+    CHECK (s.bus.isPlaying() == true);
+    const auto stalled = s.sync.audioStalledFor();
+    REQUIRE (stalled.has_value());
+    CHECK (*stalled >= 2.0);
+    CHECK (*stalled < 3.0);
+
+    // Blocks again: the change goes in within two, and a look, and it's over.
+    const auto blocks = s.playUntilIn();
+    CHECK (blocks <= 3);
+    CHECK_FALSE (s.sync.audioStalledFor().has_value());
+    letEditSettle (s.device, s.sync);
+    checkEditMatches (s.sync, s.bus);
+    CHECK (s.sync.gateTimerIntervalMs() == 0); // nothing waits
+    s.checkAllEnded();
+}
+
+TEST_CASE ("review 2: after the device has played no blocks for a while, a stop, a seek or the device restarting lets the waiting change in")
+{
+    Stalled s;
+    runMessages (300);
+    REQUIRE (s.sync.changesWaiting());
+
+    SUBCASE ("a stop")
+    {
+        REQUIRE (s.bus.execute (commands::Stop {}, lee).ok);
+        CHECK_FALSE (s.sync.changesWaiting());
+        checkEditMatches (s.sync, s.bus);
+    }
+
+    SUBCASE ("a seek")
+    {
+        REQUIRE (s.bus.execute (commands::Seek { "1.3" }, lee).ok);
+        CHECK_FALSE (s.sync.changesWaiting());
+        checkEditMatches (s.sync, s.bus);
+        letEditSettle (s.device, s.sync);
+    }
+
+    SUBCASE ("play, which while playing is already done, doesn't")
+    {
+        const auto result = s.bus.execute (commands::Play {}, lee);
+        CHECK (result.message == "already playing");
+        CHECK (s.sync.changesWaiting());
+        CHECK (s.playUntilIn() <= 3);
+    }
+
+    SUBCASE ("the device restarting, with new settings: Tracktion stops the transport")
+    {
+        auto& devices = testEngine().getDeviceManager();
+        auto& hosted = devices.getHostedAudioDeviceInterface();
+        hosted.prepareToPlay (FakeAudioDevice::sampleRate, 2 * blockSize);
+        devices.dispatchPendingUpdates();
+        runMessages (20);
+        hosted.prepareToPlay (FakeAudioDevice::sampleRate, blockSize);
+        devices.dispatchPendingUpdates();
+        runMessages (20);
+        CHECK (s.bus.isPlaying() == false);
+        CHECK_FALSE (s.sync.changesWaiting());
+        checkEditMatches (s.sync, s.bus);
+    }
+
+    SUBCASE ("the device closed and opened again: Tracktion stops the transport")
+    {
+        auto& devices = testEngine().getDeviceManager();
+        devices.deviceManager.closeAudioDevice();
+        runMessages (50);
+        CHECK (s.bus.isPlaying() == true); // closed, still playing
+        CHECK (s.sync.changesWaiting());
+        devices.deviceManager.restartLastAudioDevice();
+        devices.dispatchPendingUpdates();
+        runMessages (50);
+        REQUIRE (devices.deviceManager.getCurrentAudioDevice() != nullptr);
+        CHECK (s.bus.isPlaying() == false);
+        CHECK_FALSE (s.sync.changesWaiting());
+        checkEditMatches (s.sync, s.bus);
+    }
+
+    s.checkAllEnded();
+}
+
+//==============================================================================
+// Review finding 3: bringing waiting changes in cleared them first, so one
+// that threw (Tracktion out of memory) dropped the rest of its batch, and from
+// the gate's timer nothing caught it. Nothing thrown may end the process or
+// drop a change: what was waiting still waits, it's said once, and a later
+// pass brings the Edit back in line with the model.
+TEST_CASE ("review 3: a change that can't be brought in is said once, still waits, and is brought in on a later pass" * doctest::should_fail())
+{
+    constexpr int g3 = 55;
+    commands::CommandBus bus (makeProject ({
+        makeTrack ("trk-lead", "Lead", { makeClip ("clp-lead", 0, "@length 2bar\n\n1.1 E3 1/1 v100\n") }),
+        makeTrack ("trk-bass", "Bass", { makeClip ("clp-bass", 0, "@length 2bar\n\n1.1 C2 1/1 v100\n") }),
+        makeTrack ("trk-pad", "Pad", { makeClip ("clp-pad", 0, "@length 2bar\n\n1.1 G3 1/1 v100\n") }),
+    }));
+
+    FakeAudioDevice device;
+    engine::EditSync sync (testEngine(), bus);
+    const std::array<MidiRecorder*, 3> recorders { &MidiRecorder::addTo (sync.edit(), 0), &MidiRecorder::addTo (sync.edit(), 1),
+                                                   &MidiRecorder::addTo (sync.edit(), 2) };
+    sync.edit().dispatchPendingUpdatesSynchronously();
+
+    std::vector<std::string> notices;
+    sync.setNotices ([&notices] (const std::string& notice) { notices.push_back (notice); });
+
+    // The pad's clip can't be brought in while `failing`.
+    bool failing = true;
+    int faults = 0;
+    sync.setSyncFaultForTests ([&] (const std::string& id)
+    {
+        if (failing && id == "clp-pad")
+        {
+            ++faults;
+            throw std::runtime_error ("Tracktion ran out of memory (a test)");
+        }
+    });
+
+    SUBCASE ("during playback, from the gate's timer")
+    {
+        REQUIRE (timedPlay (bus, lee).ok);
+        device.play (quarter); // 1.2: all three sounding
+
+        // The bass in at once; the lead and the pad wait, and go in together:
+        // the lead first, then the pad throws.
+        REQUIRE (bus.execute (commands::WriteClip { "clp-bass", "@length 2bar\n" }, claude).ok);
+        REQUIRE (bus.execute (commands::WriteClip { "clp-lead", "@length 2bar\n" }, claude).ok);
+        REQUIRE (bus.execute (commands::WriteClip { "clp-pad", "@length 2bar\n" }, claude).ok);
+        REQUIRE (sync.changesWaiting());
+
+        for (int block = 0; block < 20; ++block)
+        {
+            device.play (blockSize);
+            runMessages (5);
+        }
+
+        CHECK (faults >= 2); // tried, and tried again
+        CHECK (sync.changesWaiting());
+        REQUIRE (notices.size() == 1);
+        CHECK (notices.front().find ("Tracktion ran out of memory (a test)") != std::string::npos);
+    }
+
+    SUBCASE ("while stopped, from the command")
+    {
+        const auto result = bus.execute (commands::WriteClip { "clp-pad", "@length 2bar\n" }, claude);
+        CHECK (result.ok);
+        CHECK (faults == 1);
+        CHECK (sync.changesWaiting());
+        runMessages (50);
+        CHECK (notices.size() == 1);
+        REQUIRE (timedPlay (bus, lee).ok);
+    }
+
+    // It can again: the next pass brings the Edit back in line.
+    failing = false;
+    letChangesIn (device, sync);
+    letEditSettle (device, sync);
+    checkEditMatches (sync, bus);
+    CHECK (notices.size() == 1);
+
+    device.play (barSamples - 10 * blockSize);
+    const std::array<int, 3> notes { e3, 36, g3 };
+
+    for (std::size_t t = 0; t < recorders.size(); ++t)
+    {
+        const auto events = recorders[t]->recorded();
+        INFO (historyOf (notes[t], events));
+        CHECK (notesLeftOn (events).empty());
+    }
+}
+
+//==============================================================================
+// Review finding 4: a kit's reload that threw on the loader thread set the
+// catalog's report to "couldn't be loaded", which the overview says leaves
+// the track silent, though the version that loaded before plays on. At 40 Hz
+// (a device rate no one uses, but one the converter takes from 8 kHz), a
+// sample at 8 kHz converts and one at 44.1 kHz can't.
+TEST_CASE ("review 4: a kit's reload that can't be loaded says the version that loaded before plays on" * doctest::should_fail())
+{
+    Kits kits;
+    kits.write ("k", { { "kick", kick, { tone (800, 0.05, 0.5f) } } }, 8000.0);
+    kits.open();
+
+    std::vector<std::string> notices;
+    kits.library->setNotices ([&notices] (const std::string& notice) { notices.push_back (notice); });
+    std::vector<std::unique_ptr<engine::PlayableKit>> delivered;
+    const auto subscription = kits.library->subscribe ("user/k", 40.0, [&delivered] (std::unique_ptr<engine::PlayableKit> kit) { delivered.push_back (std::move (kit)); });
+    kits.library->waitUntilIdle();
+    REQUIRE (delivered.size() == 1);
+    REQUIRE (delivered.front()->pieceOn (kick) != nullptr);
+    REQUIRE (kits.catalog->find ("user/k").kit->loaded.failed.empty());
+
+    std::this_thread::sleep_for (20ms);
+    kits.write ("k", { { "kick", kick, { tone (4410, 0.05, 0.5f) } } }, 44100.0);
+    kits.library->checkForChanges();
+    kits.library->checkForChanges();
+    kits.library->waitUntilIdle();
+
+    // Nothing delivered: the version that loaded plays on, and says so.
+    CHECK (delivered.size() == 1);
+    const auto& report = kits.catalog->find ("user/k").kit->loaded;
+    CHECK (report.failed.empty());
+    REQUIRE_FALSE (notices.empty());
+    CHECK (notices.back().find ("couldn't be loaded again") != std::string::npos);
+    CHECK (notices.back().find ("libsamplerate can't convert from 44100") != std::string::npos);
+    CHECK (notices.back().find ("so the version that loaded before plays on") != std::string::npos);
 }
