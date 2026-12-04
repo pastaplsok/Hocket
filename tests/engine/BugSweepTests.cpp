@@ -530,7 +530,7 @@ TEST_CASE ("review: a sounding clip removed and added again under its ID on anot
 // ended: it sounded on until the next pass reached the clip's start. Such a
 // shortening is handled like a move, whatever the distance. Each case comes
 // at 6.2, where an eight-bar clip has A3 sounding; the song runs to 11.1.
-TEST_CASE ("review 1: a clip shortened to end before the playhead ends the note it had sounding, and one that still ends after it doesn't" * doctest::should_fail())
+TEST_CASE ("review 1: a clip shortened to end before the playhead ends the note it had sounding, and one that still ends after it doesn't")
 {
     constexpr int a3 = 57;
     const std::string eightBars = "@length 8bar\n\n1.1 C3 1/1 v100\n2.1 D3 1/1 v100\n3.1 E3 1/1 v100\n4.1 F3 1/1 v100\n"

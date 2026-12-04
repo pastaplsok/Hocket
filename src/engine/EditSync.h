@@ -42,7 +42,9 @@
 //
 // A clip taken out during playback is emptied first, so its own player ends
 // the notes it has sounding, and leaves the Edit once a block has played
-// (endingClips), so the graph without it has nothing left to do.
+// (endingClips), so the graph without it has nothing left to do. So is one
+// moved, or cut short so it ends behind the playhead, which is then made
+// anew (syncClip).
 //
 // Message thread only, like the bus.
 
@@ -300,6 +302,10 @@ namespace hocket::engine
 
         // This clip's held notes, or nullptr.
         const std::vector<HeldNote>* heldIn (const std::string& clipId) const;
+
+        // During playback: whether the Edit's clip reaches past the playhead,
+        // and ending at `end` it wouldn't.
+        bool cutBehindPlayhead (const tracktion::MidiClip&, tracktion::BeatPosition end) const;
 
         void sampleProgress();           // adds what has played to progress.ticks, and takes a new baseline
         void takeProgressBaseline();

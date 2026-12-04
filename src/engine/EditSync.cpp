@@ -824,14 +824,20 @@ void EditSync::syncClip (const std::string& clipId)
     // LoopingMidiNode hands a clip's sounding notes to the next graph, so a
     // clip moved in place would keep its note sounding until its new start;
     // a clip removed takes its notes with it, so a moved clip's note ends
-    // when it moves (step 5's live tests). Only a new start does this: a new
-    // @length keeps the clip, so a note held across it isn't cut.
+    // when it moves (step 5's live tests). A new @length keeps the clip, so a
+    // note held across it isn't cut, but for one that cuts the clip short
+    // before the playhead, during playback: Tracktion runs a clip's player
+    // only until 8 beats past the clip's end (CombiningNode's
+    // decayTimeAllowance), so the note the clip had sounding would be ended
+    // only when the next pass reached the clip (PR #2's review, finding 1).
+    // That's a move too, whatever the distance: the clip goes, emptied where
+    // it was, so its player ends the note, and a new one is made, shorter.
     if (found != clips.end())
     {
         const auto movedTrack = found->second->getTrack() != track->second.track.get();
         const auto movedStart = std::abs (found->second->getStartBeat().inBeats() - beatPosition (source->start).inBeats()) > 1.0e-9;
 
-        if (movedTrack || movedStart)
+        if (movedTrack || movedStart || cutBehindPlayhead (*found->second, clipBeats (project, *source, clipsEndBy).getEnd()))
         {
             removeClip (clipId);
             found = clips.end();
@@ -900,6 +906,17 @@ void EditSync::removeClip (const std::string& clipId)
     }
 
     clip->removeFromParent();
+}
+
+bool EditSync::cutBehindPlayhead (const tracktion::MidiClip& clip, tracktion::BeatPosition end) const
+{
+    const auto [playHead, sampleRate] = currentPlayHead();
+
+    if (playHead == nullptr || ! isPlaying())
+        return false;
+
+    const auto at = tracktionEdit->tempoSequence.toBeats (tracktion::TimePosition::fromSamples (playHead->getPosition(), sampleRate));
+    return end <= at && clip.getEndBeat() > at;
 }
 
 const std::vector<EditSync::HeldNote>* EditSync::heldIn (const std::string& clipId) const

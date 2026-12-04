@@ -451,10 +451,9 @@ namespace
 // come with no block played between, so most batches hold several; a track or
 // clip is often removed and back under the same ID within one, by undo, by
 // adding one with that ID (a track of the other type, a clip on another
-// track), or a clip moved and moved back. Review finding 1 (a clip shortened to
-// end before the playhead) leaves notes on in seeds 6, 7 and 15, until fixed.
-TEST_CASE ("sync: random batches of commands inside one audio block, with undo and redo, keep the Edit matching the model and leave no note on"
-           * doctest::should_fail())
+// track), or a clip moved and moved back. Seeds 6, 7 and 15 cut clips short
+// behind the playhead while they sound (review finding 1).
+TEST_CASE ("sync: random batches of commands inside one audio block, with undo and redo, keep the Edit matching the model and leave no note on")
 {
     int batches = 0, coalesced = 0, applied = 0, undos = 0, redos = 0, seeks = 0;
     int trackBack = 0, trackAddedBack = 0, clipBack = 0, clipAddedBack = 0, clipMovedBack = 0;
