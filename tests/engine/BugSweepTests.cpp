@@ -1,5 +1,5 @@
 // Bug sweep, area 2 (the engine): each finding as a test, written before its
-// fix (PROGRESS.md, "Bug sweep").
+// fix, and PR #2's review's (docs/history/milestone-1.md, "Bug sweep, area 2").
 
 #include "DrumTesting.h"
 #include "EngineTesting.h"

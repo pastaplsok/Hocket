@@ -81,7 +81,7 @@ python tools\kits\make-electronic-kit.py          # --check: does the kit on dis
 ## Working style
 - Propose a plan before large changes; keep milestones small
 - When something in the spec turns out to be wrong or awkward in practice, say so and propose the fix rather than working around it
-- Branches: milestone steps commit straight to `main`. A larger batch of fixes (a code review's, say) goes on a branch, pushed, with a PR to merge it.
+- Branches: milestone steps commit straight to `main`. A larger batch of fixes (a code review's, say) goes on a branch, pushed, with a PR to merge it. The PR is reviewed in a fresh session before it's merged, and merged only when Lee says (Lee, 2026-11-27).
 - Commit after each part of a step's build order, updating PROGRESS.md as each part lands (Lee, 2026-11-12).
 - A batch of fixes starts with each finding's test, failing (`doctest::should_fail`, or skipped if it would end the run), committed first; each fix takes its own mark off (Lee, 2026-11-24 and 2026-11-25).
 - Small follow-ups that finish a step Lee has approved (a fix, a clearer message, a missing test) can be committed and pushed without asking. Anything that changes the file format, a spec decision, or behaviour outside the step waits for Lee.
