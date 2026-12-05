@@ -3,7 +3,9 @@
 #include "core/notes/NotesSyntax.h"
 
 #include <algorithm>
+#include <map>
 #include <optional>
+#include <set>
 #include <string_view>
 #include <vector>
 
@@ -185,6 +187,29 @@ namespace
         return std::nullopt;
     }
 
+    // Takes a note out, leaving its line's comments with what's left of the
+    // line. When it was the line's last note, returns the line's comments,
+    // which go with it.
+    std::optional<Comments> removeNote (Clip& clip, std::size_t index)
+    {
+        const auto line = lineOf (clip, clip.notes[index]);
+        auto merged = mergedComments (clip, line);
+
+        for (const auto i : line)
+            clip.notes[i].comments = {};
+
+        const auto first = std::ranges::find_if (line, [index] (std::size_t i) { return i != index; });
+        std::optional<Comments> taken;
+
+        if (first != line.end())
+            clip.notes[*first].comments = std::move (merged);
+        else
+            taken = std::move (merged);
+
+        clip.notes.erase (clip.notes.begin() + static_cast<std::ptrdiff_t> (index));
+        return taken;
+    }
+
     // A comment is compared by its text without the spaces at its ends,
     // wherever it sits; one with nothing else is no comment (SPEC §6.2).
     std::vector<std::string> comparable (const std::vector<std::string>& comments)
@@ -203,21 +228,95 @@ namespace
         return comment ? trimmed (*comment) : std::string();
     }
 
-    // Takes a note out, leaving its line's comments with what's left of the line.
-    void removeNote (Clip& clip, std::size_t index)
+    // A line: the notes the writer writes together, with one start, length and velocity.
+    struct LineKey
     {
-        const auto line = lineOf (clip, clip.notes[index]);
-        auto merged = mergedComments (clip, line);
+        Ticks start = 0;
+        Ticks length = 0;
+        int velocity = 0;
 
-        for (const auto i : line)
-            clip.notes[i].comments = {};
+        auto operator<=> (const LineKey&) const = default;
+    };
 
-        const auto first = std::ranges::find_if (line, [index] (std::size_t i) { return i != index; });
+    LineKey keyOf (const Note& note)
+    {
+        return { note.start, note.length, note.velocity };
+    }
 
-        if (first != line.end())
-            clip.notes[*first].comments = std::move (merged);
+    // "1.1 C3", "1.1 [C3 E3]": a line's place and notes, as read_clip shows them.
+    std::string lineName (const Clip& clip, const LineKey& key, Meter meter, const DrumMap* drumMap)
+    {
+        std::vector<const Note*> notes;
 
-        clip.notes.erase (clip.notes.begin() + static_cast<std::ptrdiff_t> (index));
+        for (const auto& note : clip.notes)
+            if (keyOf (note) == key)
+                notes.push_back (&note);
+
+        std::ranges::sort (notes, [] (const Note* a, const Note* b) { return a->pitch < b->pitch; });
+        std::string pitches;
+
+        for (const auto* note : notes)
+            pitches += (pitches.empty() ? "" : " ") + pitchText (*note, drumMap);
+
+        return formatPosition (key.start, meter) + " " + (notes.size() == 1 ? pitches : "[" + pitches + "]");
+    }
+
+    // Which of a stored line's comments an edit's old gave: then new decides them.
+    struct Given
+    {
+        bool leading = false;
+        bool trailing = false;
+    };
+
+    // A line whose last note an edit's old took out, with its comments.
+    struct Emptied
+    {
+        LineKey key;
+        std::string name; // as it was before the edit: "1.1 [C3 E3]"
+        Comments comments;
+        Given given;
+    };
+
+    // "'# a' and '# b' above 1.1 C3", "'# root' at the end of 1.1 C3", for a summary.
+    struct NamedComments
+    {
+        std::size_t count = 0;
+        std::vector<std::string> items;
+
+        void add (const std::vector<std::string>& texts, const std::string& where)
+        {
+            count += texts.size();
+            items.push_back (commentLines (texts) + " " + where);
+        }
+
+        std::string text() const
+        {
+            std::string list;
+
+            for (std::size_t i = 0; i < items.size(); ++i)
+                list += (i == 0 ? "" : i + 1 == items.size() ? " and " : ", ") + items[i];
+
+            return std::string (count == 1 ? "the comment " : "the comments ") + list;
+        }
+    };
+
+    // Comments merged as the writer merges a line's: leading ones in order,
+    // trailing ones joined with "; ".
+    void prependComments (Comments& into, const Comments& carried)
+    {
+        auto leading = carried.leading;
+        leading.insert (leading.end(), into.leading.begin(), into.leading.end());
+        into.leading = std::move (leading);
+
+        std::vector<std::string> trailing;
+
+        if (auto text = comparable (carried.trailing); ! text.empty())
+            trailing.push_back (std::move (text));
+
+        if (auto text = comparable (into.trailing); ! text.empty())
+            trailing.push_back (std::move (text));
+
+        into.trailing = trailing.empty() ? std::nullopt : std::optional<std::string> (" " + join (trailing, "; "));
     }
 }
 
@@ -241,6 +340,8 @@ PatchResult patch (const Clip& clip, std::span<const PatchEdit> edits, Meter met
         const auto beforeEdit = working;
         std::size_t removed = 0;
         std::size_t added = 0;
+        std::map<LineKey, Given> given;
+        std::vector<Emptied> emptied;
 
         if (edit.oldText)
         {
@@ -309,10 +410,18 @@ PatchResult patch (const Clip& clip, std::span<const PatchEdit> edits, Meter met
                                         "Its line is:\n" + linesOf (shown, notesAt (shown, shownLine), meter, drumMap));
                 }
 
-                removeNote (working, *index);
+                const auto key = keyOf (stored);
+                given[key].leading = given[key].leading || ! wantedLeading.empty();
+                given[key].trailing = given[key].trailing || ! wantedTrailing.empty();
+
+                if (auto taken = removeNote (working, *index))
+                    emptied.push_back ({ key, lineName (beforeEdit, key, meter, drumMap), std::move (*taken), given[key] });
+
                 ++removed;
             }
         }
+
+        const auto firstAdded = working.notes.size();
 
         if (edit.newText)
         {
@@ -336,12 +445,91 @@ PatchResult patch (const Clip& clip, std::span<const PatchEdit> edits, Meter met
             working.footer.insert (working.footer.end(), fresh.clip->footer.begin(), fresh.clip->footer.end());
         }
 
-        if (removed > 0 && added > 0)
-            summaries.push_back (label + " removed " + countText (removed, "note") + " and added " + std::to_string (added));
-        else if (removed > 0)
-            summaries.push_back (label + " removed " + countText (removed, "note"));
-        else
-            summaries.push_back (label + " added " + countText (added, "note"));
+        // A line old emptied keeps its comments on the first note new adds at
+        // its place, unless old gave them: then new decides. The rest go, and
+        // the summary names them, unless new gives them again there.
+        NamedComments kept;
+        NamedComments takenAway;
+        std::set<Ticks> keptAt;
+        std::map<std::size_t, Comments> carried; // by the note in working that takes them
+
+        for (const auto& line : emptied)
+        {
+            std::optional<std::size_t> target;
+            std::vector<std::string> newLeading;
+            std::vector<std::string> newTrailing;
+
+            for (auto i = firstAdded; i < working.notes.size(); ++i)
+            {
+                const auto& note = working.notes[i];
+
+                if (note.start != line.key.start)
+                    continue;
+
+                if (! target)
+                    target = i;
+
+                for (const auto& text : comparable (note.comments.leading))
+                    newLeading.push_back (text);
+
+                if (auto text = comparable (note.comments.trailing); ! text.empty())
+                    newTrailing.push_back (text);
+            }
+
+            const auto leading = line.comments.leading;
+            const auto trailing = comparable (line.comments.trailing);
+            const auto above = "above " + line.name;
+            const auto atEnd = "at the end of " + line.name;
+            const auto inNew = [&newLeading] (const std::string& text) { return std::ranges::find (newLeading, text) != newLeading.end(); };
+
+            if (! comparable (leading).empty())
+            {
+                if (target && ! line.given.leading)
+                {
+                    auto& into = carried[*target].leading;
+                    into.insert (into.end(), leading.begin(), leading.end());
+                    kept.add (leading, above);
+                    keptAt.insert (line.key.start);
+                }
+                else if (! std::ranges::all_of (comparable (leading), inNew))
+                {
+                    takenAway.add (leading, above);
+                }
+            }
+
+            if (! trailing.empty())
+            {
+                if (target && ! line.given.trailing)
+                {
+                    carried[*target].trailing = carried[*target].trailing ? " " + trimmed (*carried[*target].trailing) + "; " + trailing : " " + trailing;
+                    kept.add ({ " " + trailing }, atEnd);
+                    keptAt.insert (line.key.start);
+                }
+                else if (std::ranges::find (newTrailing, trailing) == newTrailing.end())
+                {
+                    takenAway.add ({ " " + trailing }, atEnd);
+                }
+            }
+        }
+
+        for (const auto& [index, comments] : carried)
+            prependComments (working.notes[index].comments, comments);
+
+        auto summary = label + (removed > 0 && added > 0 ? " removed " + countText (removed, "note") + " and added " + std::to_string (added)
+                                : removed > 0             ? " removed " + countText (removed, "note")
+                                                          : " added " + countText (added, "note"));
+        std::vector<std::string> said;
+
+        if (! kept.items.empty())
+            said.push_back ("keeping " + kept.text() + " on the new line" + (keptAt.size() == 1 ? "" : "s") + " there");
+
+        if (! takenAway.items.empty())
+            said.push_back ("taking away " + takenAway.text());
+
+        if (! said.empty())
+            summary += ", " + join (said, ", and ");
+
+        summaries.push_back (std::move (summary));
     }
 
     return { std::move (working), {}, join (summaries, "; ") };

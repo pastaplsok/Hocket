@@ -741,7 +741,7 @@ TEST_CASE ("review 2: commands as one say a remark once, and name a respelling t
 //==============================================================================
 // Review 3: patch_clip took comments away without saying so.
 
-TEST_CASE ("review 3: patch_clip's result names each comment an edit takes away" * doctest::should_fail())
+TEST_CASE ("review 3: patch_clip's result names each comment an edit takes away")
 {
     const auto stored = "@length 1bar\n\n# keep me\n1.1 C3 1/4 v100\n1.2 D3 1/4 v100  # trailing\n# tail\n";
 
@@ -766,7 +766,7 @@ TEST_CASE ("review 3: patch_clip's result names each comment an edit takes away"
     CHECK_FALSE (hasText (chord.summary, "intro"));
 }
 
-TEST_CASE ("review 3: a line's comments go to a note the same edit adds at its position, unless old gave them, when new decides" * doctest::should_fail())
+TEST_CASE ("review 3: a line's comments go to a note the same edit adds at its position, unless old gave them, when new decides")
 {
     const auto stored = "@length 1bar\n\n# keep me\n1.1 C3 1/4 v100  # root\n1.2 D3 1/4 v100\n";
 
