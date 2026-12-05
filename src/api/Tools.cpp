@@ -1438,8 +1438,8 @@ namespace
                "taken out on its own. A comment in old, at the end of a line or on the lines above it, must match the stored line's, "
                "spaces at its ends aside (a line without one matches any), and one after old's last note is refused. In new, a comment goes with the line "
                "beside or below it, or at the clip's end after the last line. Edits apply in "
-               "order, all or none, and the result is write_clip's. If a note isn't found, or is found with another length, velocity "
-               "or comment, the result shows the clip's lines there now. To change @length, use write_clip.",
+               "order, all or none, and the result is write_clip's. If a note isn't found, the result shows the clip's lines in its bar "
+               "now; if it's found with another length, velocity or comment, its line as it was before the edit. To change @length, use write_clip.",
                R"({
                     "type": "object",
                     "properties": {

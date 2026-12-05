@@ -237,6 +237,8 @@ PatchResult patch (const Clip& clip, std::span<const PatchEdit> edits, Meter met
         if (! edit.oldText && ! edit.newText)
             return fail (" has neither old nor new: give old to remove notes, new to add them, or both to replace them");
 
+        // The clip as this edit finds it, for errors that show a line as it was.
+        const auto beforeEdit = working;
         std::size_t removed = 0;
         std::size_t added = 0;
 
@@ -296,9 +298,16 @@ PatchResult patch (const Clip& clip, std::span<const PatchEdit> edits, Meter met
                                                                                        : commentLines (storedComments.leading) + " above it")
                                            + ", not " + commentLines (wanted.comments.leading));
 
+                // Shown as the line was before this edit: old's notes before
+                // this one may have taken some of it out already.
                 if (! differences.empty())
+                {
+                    const auto was = find (beforeEdit, wanted);
+                    const auto& shown = was ? beforeEdit : working;
+                    const auto shownLine = was ? lineOf (beforeEdit, beforeEdit.notes[*was]) : line;
                     return failShowing (": " + name + " is in the clip, but with " + join (differences, " and "),
-                                        "Its line is:\n" + linesOf (working, notesAt (working, line), meter, drumMap));
+                                        "Its line is:\n" + linesOf (shown, notesAt (shown, shownLine), meter, drumMap));
+                }
 
                 removeNote (working, *index);
                 ++removed;

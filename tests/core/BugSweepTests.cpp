@@ -840,7 +840,7 @@ TEST_CASE ("review 4: a comment in old is compared the same way wherever it sits
 //==============================================================================
 // Review 5: a mismatch error showed the line as the edit had left it.
 
-TEST_CASE ("review 5: a mismatch error shows the stored line as it was before the edit" * doctest::should_fail())
+TEST_CASE ("review 5: a mismatch error shows the stored line as it was before the edit")
 {
     // Two lines the writer merges, each with a comment: the stored line has both above it.
     const auto stored = "@length 1bar\n\n# a\n1.1 C3 1/4 v100\n# b\n1.1 E3 1/4 v100\n";
