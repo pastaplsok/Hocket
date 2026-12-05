@@ -159,6 +159,7 @@ namespace
 
             const auto before = beforeChange();
             settings.loopRegion = region;
+            settings.loopRegionMeter = project.meter;
             transport.loopChanged();
 
             auto message = "loop region " + text (region) + bars (region) + ", was " + (previous ? text (*previous) : std::string ("the whole song"));
@@ -182,6 +183,7 @@ namespace
             const auto previous = *settings.loopRegion;
             const auto before = beforeChange();
             settings.loopRegion.reset();
+            settings.loopRegionMeter = {};
             transport.loopChanged();
 
             return { true, "loop region cleared, was " + text (previous) + ": play plays the whole song, " + text (song) + afterChange (before) };

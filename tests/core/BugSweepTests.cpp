@@ -857,7 +857,7 @@ TEST_CASE ("review 5: a mismatch error shows the stored line as it was before th
 //==============================================================================
 // Review 6: the loop region's "was" in bars it was never set in.
 
-TEST_CASE ("review 6: a loop region cut by a time signature is said as it was set, naming that signature" * doctest::should_fail())
+TEST_CASE ("review 6: a loop region cut by a time signature is said as it was set, naming that signature")
 {
     SUBCASE ("cut")
     {

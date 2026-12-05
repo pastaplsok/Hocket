@@ -444,20 +444,24 @@ std::string CommandBus::fitLoopRegionToSong()
     if (! region || region->end <= songLimit)
         return {};
 
+    // Said as it was set, in the bars of the time signature it was set in.
     const auto was = *region;
-    const auto text = [meter] (notes::Ticks position) { return notes::formatPosition (position, meter); };
+    const auto setIn = transportState.loopRegionMeter;
+    const auto asSet = notes::formatPosition (was.start, setIn) + " to " + notes::formatPosition (was.end, setIn) + " in " + setIn.text();
     const auto limits = "past the end of bar " + std::to_string (project::maxSongLengthInBars) + " in " + meter.text()
                       + ", and a song is at most that long";
 
     if (songLimit - was.start >= notes::ticksPerSixteenth)
     {
         region->end = songLimit;
-        return "The loop region ran " + limits + ", so it now ends there: it's " + text (was.start) + " to " + text (songLimit) + ", was "
-             + text (was.start) + " to " + text (was.end);
+        transportState.loopRegionMeter = meter;
+        return "The loop region ran " + limits + ", so it now ends there: it's " + notes::formatPosition (was.start, meter) + " to "
+             + notes::formatPosition (songLimit, meter) + " in " + meter.text() + ", was " + asSet;
     }
 
     region.reset();
-    return "The loop region, " + text (was.start) + " to " + text (was.end) + ", is " + limits + ", so it's cleared: play plays the whole song";
+    transportState.loopRegionMeter = {};
+    return "The loop region, " + asSet + ", is " + limits + ", so it's cleared: play plays the whole song";
 }
 
 CommandBus::Revision CommandBus::revision() const
