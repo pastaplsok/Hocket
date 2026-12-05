@@ -166,6 +166,38 @@ namespace
         return rewritten;
     }
 
+    // The track's clip files' notes as they'd read back written with this
+    // drum map: a note it comes to name takes the spelling the reader gives
+    // it (SPEC §5.2), so the project stays as a save and reload would leave
+    // it (project::canonical). One edit for each file that changes; undo
+    // brings the spellings back. Any other track using a file names its notes alike.
+    std::vector<edits::Edit> respelled (const project::Project& project, const project::Track& track, const notes::DrumMap& drumMap)
+    {
+        edits::Files files;
+        std::vector<edits::Edit> planned;
+
+        for (const auto& clip : track.clips)
+        {
+            if (! files.insert (clip.file).second)
+                continue;
+
+            const auto& content = project.notesFiles.at (clip.file);
+
+            if (auto canonical = notes::canonical (content, project.meter, &drumMap); ! (canonical == content))
+                planned.push_back (edits::SetNotes { clip.file, std::move (canonical) });
+        }
+
+        return planned;
+    }
+
+    // The track's new settings, then, when its drum map is new, the notes it respells.
+    std::vector<edits::Edit> withRespelling (const project::Project& project, const project::Track& track, project::Track settings)
+    {
+        auto planned = track.drumMap == settings.drumMap ? std::vector<edits::Edit> {} : respelled (project, track, settings.drumMap);
+        planned.insert (planned.begin(), edits::SetTrack { std::move (settings) });
+        return planned;
+    }
+
     // "clp-beat is written with the new names now", or nothing.
     std::string rewrittenRemark (const std::vector<std::string>& rewritten)
     {
@@ -593,14 +625,13 @@ edits::Plan plan (const project::Project& project, const SetInstrument& command,
                                   + (kitNames ? ", and its drum map has every name the kit can add" : "")
                                   + ", so nothing changed and no history entry was added" + (remarkText.empty() ? "" : ". " + remarkText));
 
-            return { { true, {} }, { edits::SetTrack { std::move (settings) } },
-                     "added names from kit " + singleQuoted (current->kit) + " to " + track->id + "'s drum map: " + shortList (kitNames->added, "name"),
-                     std::move (remarkText) };
+            auto names = "added names from kit " + singleQuoted (current->kit) + " to " + track->id + "'s drum map: " + shortList (kitNames->added, "name");
+            return { { true, {} }, withRespelling (project, *track, std::move (settings)), std::move (names), std::move (remarkText) };
         }
 
         settings.devices.front().kit = device.device->kit;
-        return { { true, {} }, { edits::SetTrack { std::move (settings) } },
-                 "set " + track->id + "'s kit to " + singleQuoted (device.device->kit) + ", on " + current->id + adding, std::move (remarkText) };
+        auto description = "set " + track->id + "'s kit to " + singleQuoted (device.device->kit) + ", on " + current->id + adding;
+        return { { true, {} }, withRespelling (project, *track, std::move (settings)), std::move (description), std::move (remarkText) };
     }
 
     auto description = "set " + track->id + "'s instrument to " + describeDevice (*device.device);
@@ -609,7 +640,7 @@ edits::Plan plan (const project::Project& project, const SetInstrument& command,
         description += ", replacing " + current->id;
 
     settings.devices = { std::move (*device.device) };
-    return { { true, {} }, { edits::SetTrack { std::move (settings) } }, std::move (description) + adding, std::move (remarkText) };
+    return { { true, {} }, withRespelling (project, *track, std::move (settings)), std::move (description) + adding, std::move (remarkText) };
 }
 
 namespace
@@ -714,7 +745,7 @@ edits::Plan plan (const project::Project& project, const SetDrumMap& command)
     auto remarks = rewrittenRemark (clipsRewrittenBy (project, *track, settings.drumMap));
     auto description = "changed " + track->id + "'s drum map: " + shortList (drumMapChanges (track->drumMap, settings.drumMap), "change");
 
-    return { { true, {} }, { edits::SetTrack { std::move (settings) } }, std::move (description), std::move (remarks) };
+    return { { true, {} }, withRespelling (project, *track, std::move (settings)), std::move (description), std::move (remarks) };
 }
 
 edits::Plan plan (const project::Project& project, const ChangeDrumMap& command)

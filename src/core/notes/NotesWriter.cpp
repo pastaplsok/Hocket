@@ -204,4 +204,13 @@ std::string write (const Clip& clip, Meter meter, const DrumMap* drumMap)
     appendCommentLines (out, clip.footer);
     return out;
 }
+
+Clip canonical (const Clip& clip, Meter meter, const DrumMap* drumMap)
+{
+    // What the writer writes always reads back (NotesPropertyTests), unless
+    // the clip wasn't valid to begin with.
+    auto read = parse (write (clip, meter, drumMap), meter, drumMap);
+    assert (read.clip);
+    return read.clip ? std::move (*read.clip) : clip;
+}
 }

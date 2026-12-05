@@ -2,7 +2,7 @@
 
 > **Hocket** (n.): a medieval technique where one melody is split between two voices, each playing while the other rests. Two players building one line together.
 
-> Status: **Draft v0.31** — 2026-12-04
+> Status: **Draft v0.32** — 2026-12-04
 > Authors: Lee + Claude
 > Sections marked **TBD** are still open and will be filled in as design discussions continue.
 
@@ -148,6 +148,7 @@ my-song/
    - **Format:** a type prefix (`trk-`, `clp-`, `dev-`), then lowercase letters and digits in hyphen-separated words, at most 64 characters in all, the prefix included. Unique across the whole project, so an ID always names exactly one thing.
    - **New IDs:** a client adding a track or clip may choose its ID; otherwise Hocket makes one, and the result says which. A track's comes from its name (`trk-drums`, then `trk-drums-2`); a new clip's from its track's (`clp-drums`, then `clp-drums-2`); a copy's or a linked clip's from the clip it came from (`clp-verse` → `clp-verse-2`, `clp-verse-2` → `clp-verse-3`). A device's ID comes from its track's (`dev-drums-kit`).
 6. **Canonical formatting.** The DAW always writes files in a fixed order and style so diffs are minimal and meaningful.
+   - **The project in memory is canonical too** (Lee, 2026-12-04): after every command, undo and redo, the project Hocket holds is exactly what saving it and loading it again would give. Each track's clips are in start order, each clip file's notes and comments are as the writer writes them and the reader reads them back, and a note a drum map names is spelt as the reader spells it (§5.2). So a session does the same with the same commands whether or not it was saved and loaded in between (after `--recover`, a revert or a restart), and replacing the project (a revert, `project.json` saved outside Hocket) changes only what differs as written (§4.5).
 7. **Binary stays out of text.** Audio, recordings, and plugin state live in their own files, referenced by relative path.
 8. **Schema versioning.** `project.json` carries a format version; the DAW migrates older projects forward. Version 0 is the pre-release format: it may change without migrations until v1, which starts at version 1.
 
@@ -325,7 +326,7 @@ A drums track (`"type": "drums"`) has a **drum map** in `project.json` that maps
   - A name can't read as anything else on a note line: not a note name in lowercase (`c2`, `eb3`), a controller (`pb`, `at`, or `cc` and a number), a velocity (`v` and a number), or a MIDI channel (`ch` and a number).
 - **Descriptive names beat numbers** where a kit allows it: `crash-left` / `crash-right`, `crash-18`, `china`, `splash`. The standard list numbers General MIDI's duplicates (`crash` / `crash2`) because General MIDI doesn't say what they are.
 - **Articulations are their own entries:** `hat-closed`, `hat-open`, `hat-pedal`, `ride`, `ride-bell`, `snare-rim`, `sidestick`.
-- **Writing:** a note the map names is always written by its name, however it was written: `D2` becomes `snare`, as `Cb4` becomes `B3` (§5.4). Its spelling isn't kept: if the map stops naming it, a black key is written sharp.
+- **Writing:** a note the map names is always written by its name, however it was written: `D2` becomes `snare`, as `Cb4` becomes `B3` (§5.4). Its spelling isn't kept: if the map stops naming it, a black key is written sharp. That holds from the moment it's named, however that comes about (a name set, a kit's names added, a clip moved or copied onto the track), and undo brings the old spelling back.
 - **Fallback:** a note with no map entry is written as its note name (`A#5`), so nothing is ever lost or unreadable. `write_clip`'s result lists such notes on a drums track, since they only sound if the kit has a piece there.
 - A drum name on a track with no drum map is an error that says so, and so is a name the map doesn't have, with the map's names.
 - **A file linked into several tracks** (§4.4) must mean the same notes on each, and be written the same way for each: every note in the file has the same name in each track's map, or no name in any. A track with no drum map names nothing. It's an error otherwise, and the message names the notes, the names, and the tracks. This may later be relaxed, so that each track reads the file with its own map.

@@ -83,7 +83,7 @@ namespace
     }
 }
 
-TEST_CASE ("the project in memory is what a save and reload would give: from the start, and after every command, undo and redo" * doctest::should_fail())
+TEST_CASE ("the project in memory is what a save and reload would give: from the start, and after every command, undo and redo")
 {
     for (std::uint32_t seed = 1; seed <= 150; ++seed)
     {
@@ -121,7 +121,7 @@ TEST_CASE ("the project in memory is what a save and reload would give: from the
     }
 }
 
-TEST_CASE ("a session, and the same session saved and loaded, do the same with the same commands" * doctest::should_fail())
+TEST_CASE ("a session, and the same session saved and loaded, do the same with the same commands")
 {
     for (std::uint32_t seed = 1; seed <= 150; ++seed)
     {

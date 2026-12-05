@@ -43,7 +43,8 @@ namespace hocket::commands::edits
         bool operator== (const SetMeter&) const = default;
     };
 
-    // A track with its clips, whose files must be in the project already.
+    // A track with its clips, whose files must be in the project already. Its
+    // clips are kept in start order, as every track's are (project::canonical).
     struct InsertTrack
     {
         std::size_t index = 0; // in the display order
@@ -77,11 +78,12 @@ namespace hocket::commands::edits
         bool operator== (const SetTrack&) const = default;
     };
 
-    // Its file must be in the project already.
+    // Its file must be in the project already. It goes in its place in the
+    // track's clips, which are kept in start order (project::startsBefore),
+    // so the order is the same whatever order clips come and go in.
     struct InsertClip
     {
         std::string trackId;
-        std::size_t index = 0; // in the track's clips
         project::Clip clip;
 
         bool operator== (const InsertClip&) const = default;
@@ -94,7 +96,8 @@ namespace hocket::commands::edits
         bool operator== (const RemoveClip&) const = default;
     };
 
-    // A clip's start and file; clip.id says which clip. Its file must be in the project already.
+    // A clip's start and file; clip.id says which clip. Its file must be in
+    // the project already. A new start moves it to its place in the track's clips.
     struct SetClip
     {
         project::Clip clip;

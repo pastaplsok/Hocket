@@ -53,6 +53,14 @@ namespace
         return container.begin() + static_cast<std::ptrdiff_t> (std::min (index, container.size()));
     }
 
+    // A track's clips are kept in start order (project::canonical), so where a
+    // clip goes depends only on the clips there, and undo puts it back where it was.
+    void insertInOrder (std::vector<project::Clip>& clips, project::Clip clip)
+    {
+        const auto at = std::ranges::find_if (clips, [&clip] (const project::Clip& other) { return project::startsBefore (clip, other); });
+        clips.insert (at, std::move (clip));
+    }
+
     //==============================================================================
     Edit applyEdit (project::Project& project, const SetNotes& edit, std::vector<Change>& changes)
     {
@@ -97,7 +105,8 @@ namespace
         for (const auto& clip : edit.track.clips)
             requireFile (project, clip.file);
 
-        project.tracks.insert (placeAt (project.tracks, edit.index), edit.track);
+        auto& track = *project.tracks.insert (placeAt (project.tracks, edit.index), edit.track);
+        std::ranges::stable_sort (track.clips, project::startsBefore);
         changes.push_back (TrackAdded { edit.track.id });
         return RemoveTrack { edit.track.id };
     }
@@ -156,7 +165,7 @@ namespace
     {
         requireFile (project, edit.clip.file);
         auto& track = *locateTrack (project, edit.trackId);
-        track.clips.insert (placeAt (track.clips, edit.index), edit.clip);
+        insertInOrder (track.clips, edit.clip);
         changes.push_back (ClipAdded { edit.clip.id });
         return RemoveClip { edit.clip.id };
     }
@@ -165,7 +174,7 @@ namespace
     {
         const auto [track, index] = locateClip (project, edit.clipId);
         const auto at = track->clips.begin() + static_cast<std::ptrdiff_t> (index);
-        InsertClip inverse { track->id, index, std::move (*at) };
+        InsertClip inverse { track->id, std::move (*at) };
         track->clips.erase (at);
         changes.push_back (ClipRemoved { edit.clipId, track->id });
         return inverse;
@@ -184,7 +193,9 @@ namespace
         if (clip.file != edit.clip.file)
             changes.push_back (ClipFileChanged { clip.id });
 
-        clip = edit.clip;
+        // To its place among the track's clips by its new start.
+        track->clips.erase (track->clips.begin() + static_cast<std::ptrdiff_t> (index));
+        insertInOrder (track->clips, edit.clip);
         return inverse;
     }
 

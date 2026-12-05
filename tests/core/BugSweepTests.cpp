@@ -62,7 +62,7 @@ namespace
 //==============================================================================
 // Finding 1: the session kept flat spellings under drum names, which the files can't hold.
 
-TEST_CASE ("sweep 3, finding 1: a note a drum map comes to name takes the reader's spelling, and undo brings the flat back" * doctest::should_fail())
+TEST_CASE ("sweep 3, finding 1: a note a drum map comes to name takes the reader's spelling, and undo brings the flat back")
 {
     CommandBus bus (drumsProject ("@length 1bar\n\n1.1 Bb5 1/16 v100\n"));
     const auto start = bus.project();
@@ -81,7 +81,7 @@ TEST_CASE ("sweep 3, finding 1: a note a drum map comes to name takes the reader
     CHECK (hasText (fileText (bus, "clips/d.notes"), "Bb5"));
 }
 
-TEST_CASE ("sweep 3, finding 1: a kit's names respell the notes they name, and undo brings the flats back" * doctest::should_fail())
+TEST_CASE ("sweep 3, finding 1: a kit's names respell the notes they name, and undo brings the flats back")
 {
     kits::KitCatalog catalog;
     catalog.add (testKit ("kitx", { { "kick", 36 }, { "perc", 82 } }));
@@ -97,7 +97,7 @@ TEST_CASE ("sweep 3, finding 1: a kit's names respell the notes they name, and u
     CHECK (bus.project() == start);
 }
 
-TEST_CASE ("sweep 3, finding 1: a clip moved onto a drums track and back, or copied there, writes as a reload would" * doctest::should_fail())
+TEST_CASE ("sweep 3, finding 1: a clip moved onto a drums track and back, or copied there, writes as a reload would")
 {
     project::Project project;
     project::Track keys { "trk-k", "Keys", project::TrackType::midi, {}, {} };
@@ -132,7 +132,7 @@ TEST_CASE ("sweep 3, finding 1: a clip moved onto a drums track and back, or cop
 //==============================================================================
 // Finding 3: a replacement counted differences only the model had.
 
-TEST_CASE ("sweep 3, finding 3: clips stay in start order in memory, so a replacement touches only what it changes" * doctest::should_fail())
+TEST_CASE ("sweep 3, finding 3: clips stay in start order in memory, so a replacement touches only what it changes")
 {
     project::Project project;
     project::Track a { "trk-a", "A", project::TrackType::midi, {}, {} };
@@ -157,7 +157,7 @@ TEST_CASE ("sweep 3, finding 3: clips stay in start order in memory, so a replac
     CHECK (log.take() == std::vector<std::string> { "TempoChanged" });
 }
 
-TEST_CASE ("sweep 3, finding 3: notes and comments are kept as a reload would keep them, so a replacement rewrites only what changed" * doctest::should_fail())
+TEST_CASE ("sweep 3, finding 3: notes and comments are kept as a reload would keep them, so a replacement rewrites only what changed")
 {
     project::Project project;
     project::Track a { "trk-a", "A", project::TrackType::midi, {}, {} };
@@ -177,7 +177,7 @@ TEST_CASE ("sweep 3, finding 3: notes and comments are kept as a reload would ke
     CHECK_FALSE (hasText (result.message, "rewrote"));
 }
 
-TEST_CASE ("sweep 3, finding 3: a project read from its files is what a save and reload would give" * doctest::should_fail())
+TEST_CASE ("sweep 3, finding 3: a project read from its files is what a save and reload would give")
 {
     // Clips listed out of order, notes and comments not in canonical form.
     const std::string json = R"({

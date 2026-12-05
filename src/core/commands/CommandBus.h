@@ -54,6 +54,8 @@ namespace hocket::commands
     class CommandBus
     {
     public:
+        // Starts from the project as a save and reload would leave it
+        // (project::canonical), as it stays after every command (CLAUDE.md).
         explicit CommandBus (project::Project project);
 
         const project::Project& project() const { return currentProject; }

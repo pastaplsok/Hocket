@@ -35,7 +35,8 @@ namespace hocket::commands::planning
     edits::Plan plan (const project::Project& project, const ReplaceProject& command);
 
     // The edits that turn `from` into `to` exactly, touching only what
-    // differs, in an order each can apply in.
+    // differs, in an order each can apply in. Both are canonical
+    // (project::canonical), as the project in memory always is.
     std::vector<edits::Edit> replacementEdits (const project::Project& from, const project::Project& to);
 
     // A refusal: what was being done, why not, and how to fix it.

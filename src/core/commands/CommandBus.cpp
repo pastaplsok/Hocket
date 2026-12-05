@@ -47,7 +47,8 @@ void CommandBus::Edits::append (Edits&& more)
     rewritten.merge (more.rewritten);
 }
 
-CommandBus::CommandBus (project::Project project) : currentProject (std::move (project))
+// As a save and reload would leave it, as it stays after every command (CLAUDE.md).
+CommandBus::CommandBus (project::Project project) : currentProject (project::canonical (project))
 {
 }
 

@@ -547,9 +547,44 @@ namespace
     };
 }
 
+namespace
+{
+    // The project that write()'s files read back as: what the writer puts in
+    // order is in order, so this is the canonical project. None if they don't
+    // read, which a valid project's always do (ProjectPropertyTests).
+    std::optional<Project> readBackWritten (const Project& project)
+    {
+        const auto files = write (project);
+        auto read = Reader (files.at (projectFileName), [&files] (const std::string& path) -> std::optional<std::string>
+        {
+            const auto found = files.find (path);
+            return found == files.end() ? std::nullopt : std::optional<std::string> (found->second);
+        }).run();
+
+        return std::move (read.project);
+    }
+}
+
 LoadResult parse (std::string_view projectJson, const FileReader& readFile)
 {
-    return Reader (projectJson, readFile).run();
+    auto result = Reader (projectJson, readFile).run();
+
+    if (result.project)
+        if (auto canonicalProject = readBackWritten (*result.project))
+            result.project = std::move (canonicalProject);
+
+    return result;
+}
+
+Project canonical (const Project& project)
+{
+    auto read = readBackWritten (project);
+    return read ? std::move (*read) : project;
+}
+
+bool startsBefore (const Clip& a, const Clip& b)
+{
+    return std::tie (a.start, a.id) < std::tie (b.start, b.id);
 }
 
 LoadResult load (const std::filesystem::path& folder, const std::function<void (const std::string& relativePath)>& beforeReading)

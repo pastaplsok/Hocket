@@ -118,8 +118,9 @@ edits::Plan plan (const project::Project& project, const WriteClip& command)
             description += (i == 0 ? "" : ", ") + linked[i];
     }
 
+    // Kept as a save and reload would leave it (project::canonical).
     edits::Plan result { { true, {} }, {}, std::move (description), {} };
-    result.edits.push_back (edits::SetNotes { clip->file, std::move (*parsed.clip) });
+    result.edits.push_back (edits::SetNotes { clip->file, notes::canonical (*parsed.clip, meter, drumMap) });
     return result;
 }
 
@@ -138,15 +139,6 @@ namespace
             return project::unusedId (project, project::IdKind::clip, words.substr (0, hyphen), std::stoi (std::string (words.substr (hyphen + 1))) + 1);
 
         return project::unusedId (project, project::IdKind::clip, words, 2);
-    }
-
-    // Where a clip goes in its track's list: by start, as the writer orders them.
-    std::size_t sortedIndex (const project::Track& track, const project::Clip& clip)
-    {
-        return static_cast<std::size_t> (std::ranges::count_if (track.clips, [&clip] (const project::Clip& other)
-        {
-            return std::tie (other.start, other.id) < std::tie (clip.start, clip.id);
-        }));
     }
 
     // A file a new clip names: valid, and not another clip's.
@@ -283,6 +275,9 @@ edits::Plan plan (const project::Project& project, const AddClip& command)
             content = project::notesOf (project, *source);
             what = ", a copy of " + source->id;
         }
+
+        // As this track's drum map, which writes the new file, would read it back.
+        content = notes::canonical (*content, project.meter, project::drumMapOf (*track));
     }
 
     const auto length = (content ? *content : project::notesOf (project, *source)).lengthInBars * project.meter.ticksPerBar();
@@ -300,7 +295,7 @@ edits::Plan plan (const project::Project& project, const AddClip& command)
     if (content)
         planned.push_back (edits::SetNotes { file, std::move (*content) });
 
-    planned.push_back (edits::InsertClip { track->id, sortedIndex (*track, clip), clip });
+    planned.push_back (edits::InsertClip { track->id, clip });
 
     return { { true, {} }, std::move (planned), "added clip " + id + " on " + track->id + " at " + notes::formatPosition (clip.start, project.meter) + what,
              linkedTo != nullptr ? std::string() : "Its notes are in " + file };
@@ -348,10 +343,17 @@ edits::Plan plan (const project::Project& project, const MoveClip& command)
         remarks = to->id + (to->type == project::TrackType::drums ? " is a \"drums\" track, so the notes its drum map names are written by name there"
                                                                   : " is a \"midi\" track, so its notes are written as note names there");
 
-    return { { true, {} },
-             { edits::RemoveClip { clip->id }, edits::InsertClip { to->id, sortedIndex (*to, moved), moved } },
-             "moved " + clip->id + " to " + position + " on " + to->id,
-             std::move (remarks) };
+    std::vector<edits::Edit> planned { edits::RemoveClip { clip->id }, edits::InsertClip { to->id, moved } };
+
+    // Its file is read with the new track's drum map now, so a note the map
+    // names takes the spelling the reader gives it (SPEC §5.2). Any other
+    // track using the file names its notes alike, so this changes nothing then.
+    const auto& content = project::notesOf (project, *clip);
+
+    if (auto respelled = notes::canonical (content, project.meter, project::drumMapOf (*to)); ! (respelled == content))
+        planned.push_back (edits::SetNotes { clip->file, std::move (respelled) });
+
+    return { { true, {} }, std::move (planned), "moved " + clip->id + " to " + position + " on " + to->id, std::move (remarks) };
 }
 
 edits::Plan plan (const project::Project& project, const RemoveClip& command)
