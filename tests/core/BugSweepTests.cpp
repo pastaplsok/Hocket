@@ -465,7 +465,7 @@ TEST_CASE ("sweep 3, finding 7: a full-line comment in patch_clip's new goes abo
 //==============================================================================
 // Smaller findings.
 
-TEST_CASE ("sweep 3: names have no control characters or Unicode line separators" * doctest::should_fail())
+TEST_CASE ("sweep 3: names have no control characters or Unicode line separators")
 {
     for (const auto* name : { "Bass\xC2\x85" "2", "Bass\xC2\x9F", "Bass\xE2\x80\xA8" "2", "Bass\xE2\x80\xA9" "2" })
     {
@@ -481,7 +481,7 @@ TEST_CASE ("sweep 3: names have no control characters or Unicode line separators
     CHECK_FALSE (bus.beginTransaction (lee, "wrote\xE2\x80\xA8the bridge").ok);
 }
 
-TEST_CASE ("sweep 3: a kit that's installed but couldn't be loaded can be assigned, and the result says why it's silent" * doctest::should_fail())
+TEST_CASE ("sweep 3: a kit that's installed but couldn't be loaded can be assigned, and the result says why it's silent")
 {
     auto broken = testKit ("broken", { { "kick", 36 } });
     broken.loaded.failed = "'kick.wav' (piece 'kick') couldn't be decoded";

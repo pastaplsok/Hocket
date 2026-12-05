@@ -29,8 +29,9 @@ namespace hocket::project
     // Lowercase letters and digits in words joined by single hyphens: "bass", "bass-verse-2".
     bool isHyphenatedName (std::string_view name);
 
-    // Valid UTF-8 with no control characters (so no line breaks or tabs), 1 to
-    // maxBytes bytes long: text that a list can show on one line.
+    // Valid UTF-8 with no control characters (C0, DEL and C1, so no line
+    // breaks or tabs) or Unicode line and paragraph separators (U+2028,
+    // U+2029), 1 to maxBytes bytes long: text that a list can show on one line.
     bool isOneLineText (std::string_view text, std::size_t maxBytes);
 
     //==============================================================================

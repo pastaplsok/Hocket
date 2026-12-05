@@ -1,4 +1,5 @@
 #include "core/project/Rules.h"
+#include "core/Utf8.h"
 
 #include <algorithm>
 #include <array>
@@ -20,72 +21,17 @@ namespace
         return "\"" + std::string (text) + "\"";
     }
 
-    bool isValidUtf8 (std::string_view text)
+    // Unicode's control characters (C0, DEL and C1, where U+0085 is a line
+    // break), and its line and paragraph separators: none belongs in one line of text.
+    bool breaksOneLine (char32_t c)
     {
-        for (std::size_t i = 0; i < text.size();)
-        {
-            const auto lead = static_cast<unsigned char> (text[i]);
-
-            if (lead < 0x80)
-            {
-                ++i;
-                continue;
-            }
-
-            // The sequence's length, and the smallest code point it may encode
-            // (anything shorter has an overlong form).
-            std::size_t length = 0;
-            char32_t codePoint = 0;
-            char32_t smallest = 0;
-
-            if ((lead & 0xe0) == 0xc0)
-            {
-                length = 2;
-                codePoint = lead & 0x1f;
-                smallest = 0x80;
-            }
-            else if ((lead & 0xf0) == 0xe0)
-            {
-                length = 3;
-                codePoint = lead & 0x0f;
-                smallest = 0x800;
-            }
-            else if ((lead & 0xf8) == 0xf0)
-            {
-                length = 4;
-                codePoint = lead & 0x07;
-                smallest = 0x10000;
-            }
-            else
-            {
-                return false;
-            }
-
-            if (i + length > text.size())
-                return false;
-
-            for (std::size_t j = 1; j < length; ++j)
-            {
-                const auto next = static_cast<unsigned char> (text[i + j]);
-
-                if ((next & 0xc0) != 0x80)
-                    return false;
-
-                codePoint = (codePoint << 6) | (next & 0x3f);
-            }
-
-            if (codePoint < smallest || codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff))
-                return false;
-
-            i += length;
-        }
-
-        return true;
+        return c < 0x20 || (c >= 0x7f && c <= 0x9f) || c == 0x2028 || c == 0x2029;
     }
 
-    bool isControlCharacter (unsigned char c)
+    bool hasLineBreak (std::string_view text)
     {
-        return c < 0x20 || c == 0x7f;
+        return text.find_first_of ("\r\n") != std::string_view::npos || text.find ("\xC2\x85") != std::string_view::npos
+            || text.find ("\xE2\x80\xA8") != std::string_view::npos || text.find ("\xE2\x80\xA9") != std::string_view::npos;
     }
 
     std::string_view idExample (IdKind kind)
@@ -123,8 +69,20 @@ bool isHyphenatedName (std::string_view name)
 
 bool isOneLineText (std::string_view text, std::size_t maxBytes)
 {
-    return ! text.empty() && text.size() <= maxBytes && isValidUtf8 (text)
-        && std::ranges::none_of (text, [] (char c) { return isControlCharacter (static_cast<unsigned char> (c)); });
+    if (text.empty() || text.size() > maxBytes)
+        return false;
+
+    for (std::size_t i = 0; i < text.size();)
+    {
+        const auto character = utf8::characterAt (text, i);
+
+        if (! character || breaksOneLine (character->codePoint))
+            return false;
+
+        i += character->length;
+    }
+
+    return true;
 }
 
 //==============================================================================
@@ -223,12 +181,12 @@ std::optional<std::string> trackNameProblem (std::string_view name)
         what = "this one is empty";
     else if (name.size() > maxTrackNameLength)
         what = "this one is " + std::to_string (name.size()) + " bytes long";
-    else if (name.find_first_of ("\r\n") != std::string_view::npos)
+    else if (! utf8::isValid (name))
+        what = "this one isn't valid UTF-8 text";
+    else if (hasLineBreak (name))
         what = "this one has a line break";
     else if (name.find ('\t') != std::string_view::npos)
         what = "this one has a tab";
-    else if (! isValidUtf8 (name))
-        what = "this one isn't valid UTF-8 text";
     else
         what = "this one has a control character";
 

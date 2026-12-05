@@ -296,6 +296,18 @@ namespace
         return names;
     }
 
+    // A kit that's installed but couldn't be loaded can be assigned (a fix
+    // to its samples may let it load), but the track is silent meanwhile, so
+    // the result says so and why (SPEC §8.4); nothing for a kit that loaded,
+    // or hasn't been loaded yet.
+    std::string loadFailedRemark (const kits::Kit& kit)
+    {
+        if (kit.loaded.failed.empty())
+            return {};
+
+        return "Kit " + singleQuoted (kit.name) + " couldn't be loaded: " + kit.loaded.failed + ", so the track is silent until it can be";
+    }
+
     // "Not added to the drum map: rim (37), since ...; perc (82), since ...", or nothing.
     std::string notAddedRemark (const KitNames& names)
     {
@@ -364,6 +376,9 @@ edits::Plan plan (const project::Project& project, const AddTrack& command, kits
 
             kitNames = mergeKitNames (project, track, kit.kit->manifest);
             track.drumMap = kitNames->drumMap;
+
+            if (auto failed = loadFailedRemark (*kit.kit); ! failed.empty())
+                remarks.push_back (std::move (failed));
         }
 
         remarks.push_back ("Its instrument is " + describeDevice (*device.device));
@@ -608,6 +623,9 @@ edits::Plan plan (const project::Project& project, const SetInstrument& command,
 
         if (const auto rewritten = rewrittenRemark (clipsRewrittenBy (project, *track, settings.drumMap)); ! rewritten.empty())
             remarks.push_back (rewritten);
+
+        if (auto failed = loadFailedRemark (*kit.kit); ! failed.empty())
+            remarks.push_back (std::move (failed));
     }
 
     std::string remarkText;
