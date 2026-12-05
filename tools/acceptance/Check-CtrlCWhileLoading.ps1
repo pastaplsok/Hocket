@@ -14,7 +14,8 @@ Ctrl+C the moment --play prints "Loading kit".
                 and leaves no token file.
   INCONCLUSIVE  the kit had loaded before the Ctrl+C landed: try a higher
                 -SampleRate, which gives it more to convert.
-  FAIL          anything else, with --play's log.
+  FAIL          anything else, with --play's log; if the kit couldn't be loaded,
+                saying so, since then nothing was loading for the Ctrl+C.
 
 It opens the audio device, silently: run it at the desk. Run it from a
 PowerShell window, after building Release:

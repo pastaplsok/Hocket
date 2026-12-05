@@ -223,7 +223,7 @@ try {
     Test-Value 'it stopped while the kit loaded, but not cleanly' $verdict.Result 'FAIL'
     $verdict = Get-CtrlCWhileLoadingResult 0 '' $true "Loading kit 'electronic'`nCouldn't load kit 'electronic': no samples, so its tracks are silent.`nPlaying on Windows Audio`n" 0 $false
     Test-Value "the kit couldn't be loaded: FAIL" $verdict.Result 'FAIL'
-    Test-Value "the kit couldn't be loaded, and the reason says so" ($verdict.Detail -clike "*Couldn't load kit 'electronic'*") $true -Failing
+    Test-Value "the kit couldn't be loaded, and the reason says so" ($verdict.Detail -clike "*Couldn't load kit 'electronic'*") $true
 }
 finally {
     Remove-Item -Recurse -Force $folder -ErrorAction SilentlyContinue

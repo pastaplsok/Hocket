@@ -199,5 +199,12 @@ function Get-CtrlCWhileLoadingResult ([int] $SenderExitCode, [string] $SenderErr
         return [pscustomobject] @{ Result = 'INCONCLUSIVE'; Detail = 'the kit had loaded before the Ctrl+C landed, so this run proves nothing (it did stop cleanly); try -SampleRate 96000' }
     }
 
+    # A kit that couldn't be loaded leaves nothing loading for the Ctrl+C to land in (PR #4's review, finding 10).
+    $couldNot = [regex]::Match($Log, "(?m)^Couldn't load kit [^\r\n]*")
+
+    if ($couldNot.Success) {
+        return [pscustomobject] @{ Result = 'FAIL'; Detail = "--play couldn't load the kit, so there was no loading for the Ctrl+C to land in: $($couldNot.Value) Fix the kit, then run this again (exit code $ExitCode; token file left: $TokenFileLeft)" }
+    }
+
     return [pscustomobject] @{ Result = 'FAIL'; Detail = "exit code $ExitCode; token file left: $TokenFileLeft" }
 }
