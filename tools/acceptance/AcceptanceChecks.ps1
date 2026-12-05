@@ -76,53 +76,85 @@ function Get-StopResults ([string] $PlayLog, [string] $HowItEnded, [int] $ExitCo
         New-Result 'Peak output level' 'NOTE' $Matches[1]
     }
 }
-
 <#
 .SYNOPSIS
 Whether a test run passed, and how many tests it ran, from CTest's or doctest's
-output in $Log and the exit code.
+output in $Log and the exit code. No tests run is a failure, whatever the exit
+code: CTest exits with 0 when it finds none.
 #>
 function Get-TestRunResult ([string] $Check, [string] $Log, [int] $ExitCode) {
-    # Not yet (bug sweep area 4, finding 3): the exit code alone.
-    $summary = if (Test-Path $Log) { (Select-String -Path $Log -Pattern 'tests passed|test cases:' | Select-Object -Last 1).Line } else { '' }
-    New-Check $Check ($ExitCode -eq 0) "$summary; see $Log"
+    $text = if (Test-Path $Log) { [IO.File]::ReadAllText($Log) } else { '' }
+
+    # CTest: "100% tests passed, 0 tests failed out of 22"; doctest: "[doctest] test cases:  170 |  170 passed | 0 failed | 0 skipped"
+    $ctest = [regex]::Matches($text, '(?m)^\d+% tests passed, \d+ tests failed out of (\d+)')
+    $doctest = [regex]::Matches($text, '(?m)test cases:\s*(\d+)\s*\|[^\r\n]*')
+    $found = if ($ctest.Count -gt 0) { $ctest[$ctest.Count - 1] } elseif ($doctest.Count -gt 0) { $doctest[$doctest.Count - 1] } else { $null }
+    $count = if ($found) { [int] $found.Groups[1].Value } else { 0 }
+
+    if ($count -eq 0) {
+        New-Check $Check $false "no tests ran; see $Log"
+        return
+    }
+
+    $summary = ($found.Value -replace '\s+', ' ').Trim()
+    New-Check $Check ($ExitCode -eq 0) "$count tests ran; $summary; see $Log"
 }
 
 <#
 .SYNOPSIS
-Whether --play loaded $Kit before playing, from its log.
+Whether --play loaded $Kit before playing, from its log: a "Loaded kit" line
+naming it, and nothing saying it couldn't be loaded or loading it found a problem.
 #>
 function Get-KitLoadResult ([string] $PlayLog, [string] $Kit) {
-    # Not yet (bug sweep area 4, finding 4): a Loading line and a Loaded line, whatever they say.
-    $lines = @(Select-String -Path $PlayLog -Pattern '^(Loading kit|Loaded in)' | ForEach-Object { $_.Line })
-    New-Check '--play loads the bundled kit before playing' ($lines.Count -eq 2) ($lines -join '; ')
+    $check = '--play loads the bundled kit before playing'
+    $quoted = [regex]::Escape("'$Kit'")
+    $lines = @(if (Test-Path $PlayLog) { Select-String -Path $PlayLog -CaseSensitive -Pattern "^(Loading kits? |Loaded kits? |Couldn't load kit |Note: kit )" | ForEach-Object { $_.Line } })
+    $loaded = @($lines | Where-Object { $_ -cmatch "^Loaded kits? .*$quoted" })
+    $problems = @($lines | Where-Object { $_ -cmatch "^(Couldn't load kit $quoted|Note: kit $quoted)" })
+
+    if ($loaded.Count -eq 1 -and $problems.Count -eq 0) {
+        New-Check $check $true $loaded[0]
+    }
+    else {
+        New-Check $check $false $(if ($lines.Count -gt 0) { $lines -join '; ' } else { "nothing in $PlayLog says kit '$Kit' loaded" })
+    }
 }
 
 <#
 .SYNOPSIS
-Whether two clip texts are the same.
+Whether two clip texts are the same: exactly, case and all. A text that's
+missing ($null, as from a read that failed) is never the same as anything.
 #>
 function Test-SameText ($Expected, $Actual) {
-    # Not yet (bug sweep area 4, finding 8): as -eq compares them.
-    $Expected -eq $Actual
+    $null -ne $Expected -and $null -ne $Actual -and ([string] $Expected) -ceq ([string] $Actual)
 }
 
 <#
 .SYNOPSIS
 Whether the recovery copy was removed: $Written is the copy that was there (or
-$null), and $GoneAfter how many seconds it took to go (or $null).
+$null), and $GoneAfter how many seconds it took to go (or $null). With none
+written, there was nothing to remove, so it proves nothing.
 #>
 function Get-RecoveryCopyRemovedResult ([string] $Check, $Written, $GoneAfter) {
-    # Not yet (bug sweep area 4, finding 8): whether it's gone, whether or not one was written.
+    if ($null -eq $Written) {
+        New-Check $Check $false 'no recovery copy was written, so there was none to remove'
+        return
+    }
+
     New-Check $Check ($null -ne $GoneAfter) $(if ($null -ne $GoneAfter) { "within $GoneAfter s" } else { 'still there after 3 s' })
 }
 
 <#
 .SYNOPSIS
 Whether --play ended leaving no recovery copy: $Written is a copy it wrote
-earlier in the run (or $null), $Left the copies left.
+earlier in the run (or $null), $Left the copies left. With none ever written,
+none left proves nothing.
 #>
 function Get-NoRecoveryCopyLeftResult ([string] $Check, $Written, [object[]] $Left) {
-    # Not yet (bug sweep area 4, finding 8): whether none is left, whether or not one was ever written.
+    if ($null -eq $Written) {
+        New-Check $Check $false 'no recovery copy was written in this run, so none left proves nothing'
+        return
+    }
+
     New-Check $Check (@($Left).Count -eq 0) $(if (@($Left).Count -gt 0) { [string] $Left[0] } else { '' })
 }

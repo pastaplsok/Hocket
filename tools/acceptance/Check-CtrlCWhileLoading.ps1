@@ -92,7 +92,7 @@ try {
     $stoppedInTime = ($sender.ExitCode -eq 0) -and $play.WaitForExit(30000)
     $log = if (Test-Path $playLog) { Get-Content $playLog -Raw } else { '' }
     $stoppedLoading = $log -match 'stopped before playing, while the kits were loading'
-    $loaded = $log -match '(?m)^Loaded in'
+    $loaded = $log -cmatch "(?m)^Loaded kits? "
 
     if ($sender.ExitCode -ne 0) {
         $result = 'FAIL'

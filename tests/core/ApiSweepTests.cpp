@@ -151,7 +151,7 @@ TEST_CASE ("area 4 #2: project.json and kit.json are read with the limits, each 
 //==============================================================================
 // Finding 4: --play said "Loaded in" for a kit that didn't load.
 
-TEST_CASE ("area 4 #4: --play says a kit loaded only when it did, and why one didn't" * doctest::should_fail())
+TEST_CASE ("area 4 #4: --play says a kit loaded only when it did, and why one didn't")
 {
     kits::KitCatalog catalog;
     catalog.add (testing::testKit ("electronic", { { "kick", 36 } }));

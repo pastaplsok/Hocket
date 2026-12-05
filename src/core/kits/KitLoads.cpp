@@ -43,32 +43,46 @@ std::string kitsInUse (const project::Project& project, KitCatalog& catalog)
     return names.empty() ? std::string() : (names.size() == 1 ? "kit " : "kits ") + quotedList (names);
 }
 
-// Not yet: bug sweep area 4, finding 4. "Loaded in" whether or not the kits loaded.
 std::vector<LoadLine> describeLoads (const project::Project& project, KitCatalog& catalog, std::chrono::milliseconds took)
 {
-    std::vector<LoadLine> lines;
-
-    if (! kitsInUse (project, catalog).empty())
-        lines.push_back ({ "Loaded in " + std::to_string (took.count()) + " ms" });
+    std::vector<std::string> loaded;
+    std::vector<LoadLine> problems;
 
     for (const auto& name : kitNames (project))
     {
         const auto* kit = catalog.find (name).kit;
 
+        // One that isn't installed was said at the start, and never loads.
         if (kit == nullptr)
             continue;
 
+        // It plays nothing, as if it were missing (SPEC §8.4): never "loaded".
+        if (! kit->loaded.failed.empty())
+        {
+            problems.push_back ({ "Couldn't load kit '" + name + "': " + kit->loaded.failed + ", so its tracks are silent.", true });
+            continue;
+        }
+
+        loaded.push_back (name);
+
         for (const auto& problem : kit->loaded.problems)
-            lines.push_back ({ "Note: kit '" + name + "': " + problem + ".", true });
+            problems.push_back ({ "Note: kit '" + name + "': " + problem + ".", true });
 
         for (const auto& loud : kit->loaded.overFullScale)
         {
             char peak[32];
             std::snprintf (peak, sizeof (peak), "%+.2f", loud.peak);
-            lines.push_back ({ "Note: kit '" + name + "': piece " + loud.piece + "'s sample peaks at " + peak + " dBFS, above full scale.", true });
+            problems.push_back ({ "Note: kit '" + name + "': piece " + loud.piece + "'s sample peaks at " + peak + " dBFS, above full scale.", true });
         }
     }
 
+    std::vector<LoadLine> lines;
+
+    if (! loaded.empty())
+        lines.push_back ({ std::string (loaded.size() == 1 ? "Loaded kit " : "Loaded kits ") + quotedList (loaded) + " in " + std::to_string (took.count())
+                           + " ms" });
+
+    lines.insert (lines.end(), problems.begin(), problems.end());
     return lines;
 }
 }

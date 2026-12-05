@@ -222,6 +222,14 @@ function Send-Request ([string] $Method, $Params) {
     return $bridge.StandardOutput.ReadLine() | ConvertFrom-Json
 }
 
+# read_clip's text, exactly as stored. It throws if read_clip fails, so a failed
+# read can never pass for a text in a comparison.
+function Read-Clip ([string] $Clip) {
+    $read = Invoke-Tool 'read_clip' @{ clip_id = $Clip }
+    if ($read.IsError -or $read.Blocks.Count -lt 2) { throw "read_clip $Clip failed: $($read.Text)" }
+    return $read.Blocks[1]
+}
+
 function Invoke-Tool ([string] $Tool, $Arguments = @{}) {
     $reply = Send-Request 'tools/call' @{ name = $Tool; arguments = $Arguments }
     return [pscustomobject] @{
@@ -271,11 +279,11 @@ function Wait-NewLogLine ([string] $Log, [string] $Pattern, [int] $Before) {
     return $null
 }
 
-# The project's kept saves labelled as discarded recoveries whose bass clip is -like $Clip.
+# The project's kept saves labelled as discarded recoveries whose bass clip is -clike $Clip.
 function Get-DiscardedRecoveries ([string] $Clip) {
     Get-ChildItem -LiteralPath (Join-Path $project '.hocket\saves') -Directory -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -like '* discarded recovery' } |
-        Where-Object { [IO.File]::ReadAllText((Join-Path $_.FullName 'clips\bass.notes')) -like $Clip }
+        Where-Object { [IO.File]::ReadAllText((Join-Path $_.FullName 'clips\bass.notes')) -clike $Clip }
 }
 
 # Seconds until this run's recovery copies are gone, within 3 s; $null if they're still there.
@@ -308,7 +316,7 @@ if ($FreshClone) {
         @{ Name = 'git submodule update --init'; Program = 'git'; Arguments = @('submodule', 'update', '--init'); Folder = $clone },
         @{ Name = 'cmake --preset vs2026'; Program = $cmake; Arguments = @('--preset', 'vs2026'); Folder = $clone },
         @{ Name = 'cmake --build --preset vs2026-release'; Program = $cmake; Arguments = @('--build', '--preset', 'vs2026-release'); Folder = $clone },
-        @{ Name = 'ctest --preset vs2026-release'; Program = $ctest; Arguments = @('--preset', 'vs2026-release'); Folder = $clone }
+        @{ Name = 'ctest --preset vs2026-release'; Program = $ctest; Arguments = @('--preset', 'vs2026-release', '--no-tests=error'); Folder = $clone }
     )
 
     $failed = $null
@@ -320,8 +328,14 @@ if ($FreshClone) {
         if ((Invoke-Logged $step.Program $step.Arguments $log $step.Folder) -ne 0) { $failed = "$($step.Name) failed; see $log"; break }
     }
 
+    # The last step's log is CTest's: how many tests ran, and none is a failure.
+    if (-not $failed) {
+        $ran = Get-TestRunResult 'tests' $log 0
+        if ($ran.Result -ne 'PASS') { $failed = "ctest: $($ran.Detail)" }
+    }
+
     $minutes = [math]::Round(((Get-Date) - $started).TotalMinutes, 1)
-    Add-Result 'A fresh clone builds and its tests pass' ($null -eq $failed) $(if ($failed) { $failed } else { "$minutes min, from $from" })
+    Add-Result 'A fresh clone builds and its tests pass' ($null -eq $failed) $(if ($failed) { $failed } else { "$minutes min, from $from; $($ran.Detail)" })
 
     if (-not $failed) { Remove-Item -Recurse -Force $clone -ErrorAction SilentlyContinue }
 }
@@ -334,7 +348,7 @@ foreach ($program in @($headless, $mcp, $stress, $engineTests)) {
 if (-not $SkipTests) {
     $ctest = Find-CMakeTool 'ctest'
     $log = Join-Path $work 'ctest.log'
-    $exit = Invoke-Logged $ctest @('--preset', 'vs2026-release', '-E', 'hocket_engine_tests') $log
+    $exit = Invoke-Logged $ctest @('--preset', 'vs2026-release', '-E', 'hocket_engine_tests', '--no-tests=error') $log
     Write-Results (Get-TestRunResult 'The tests pass (all but the engine tests)' $log $exit)
 
     # Run directly, so the stress test's messages show even when it passes.
@@ -426,10 +440,10 @@ try {
     $toolCount = @((Send-Request 'tools/list' @{}).result.tools).Count
     Add-Result 'hocket-mcp starts and lists the tools' ($init.result.serverInfo.name -eq 'hocket-mcp' -and $toolCount -eq 22) "$toolCount tools, MCP $($init.result.protocolVersion)"
 
-    $original = (Invoke-Tool 'read_clip' @{ clip_id = 'clp-bass' }).Blocks[1]
+    $original = Read-Clip 'clp-bass'
     $write = Invoke-Tool 'write_clip' @{ clip_id = 'clp-bass'; notes = "# acceptance: Claude's change`n@length 2bars`n" }
-    $changed = (Invoke-Tool 'read_clip' @{ clip_id = 'clp-bass' }).Blocks[1]
-    Add-Result 'write_clip from Claude changes the clip' ((-not $write.IsError) -and $changed -like "*Claude's change*") ($write.Text -split "`n")[0]
+    $changed = Read-Clip 'clp-bass'
+    Add-Result 'write_clip from Claude changes the clip' ((-not $write.IsError) -and $changed -clike "*Claude's change*") ($write.Text -split "`n")[0]
 
     # The recovery copy (SPEC §4.5): about 3 s after changes stop.
     $copy = Wait-RecoveryCopy
@@ -437,7 +451,7 @@ try {
         $(if ($copy) { "after $($copy.Seconds) s: $($copy.Copy)" } else { "none within 8 s in $recoveryFolder" })
 
     $undo = Invoke-Tool 'undo'
-    $restored = (Invoke-Tool 'read_clip' @{ clip_id = 'clp-bass' }).Blocks[1]
+    $restored = Read-Clip 'clp-bass'
     Add-Result 'undo restores the old clip' ((-not $undo.IsError) -and (Test-SameText $original $restored)) $undo.Text
 
     # Back to the saved state, so nothing is unsaved: removed at once.
@@ -455,11 +469,11 @@ try {
         $history = (Invoke-Tool 'history').Text
     }
 
-    $authors = @($history -split "`n" | Where-Object { $_ -match '^#\d+ ' })
-    Add-Result 'history shows who made each change' ($history -match '#\d+ Lee: wrote clip' -and $history -match '#\d+ you: wrote clip') ($authors -join ' | ')
+    $authors = @($history -split "`n" | Where-Object { $_ -cmatch '^#\d+ ' })
+    Add-Result 'history shows who made each change' ($history -cmatch '#\d+ Lee: wrote clip' -and $history -cmatch '#\d+ you: wrote clip') ($authors -join ' | ')
 
     $refused = Invoke-Tool 'undo'
-    Add-Result "Claude's undo refuses Lee's change" ($refused.IsError -and $refused.Text -match 'was made by Lee') ($refused.Text -split "`n")[0]
+    Add-Result "Claude's undo refuses Lee's change" ($refused.IsError -and $refused.Text -cmatch 'was made by Lee') ($refused.Text -split "`n")[0]
 
     #--------------------------------------------------------------------------
     $log = Join-Path $work 'stress.log'
@@ -509,10 +523,10 @@ try {
     if (-not (Wait-Looping $crashPlay $log)) { throw "--play didn't start; see $log" }
 
     Start-Bridge | Out-Null
-    $saved = (Invoke-Tool 'read_clip' @{ clip_id = 'clp-bass' }).Blocks[1]
+    $saved = Read-Clip 'clp-bass'
     $write = Invoke-Tool 'write_clip' @{ clip_id = 'clp-bass'; notes = "# acceptance: the change a crash would lose`n@length 2bars`n" }
     if ($write.IsError) { throw "write_clip failed: $($write.Text)" }
-    $lost = (Invoke-Tool 'read_clip' @{ clip_id = 'clp-bass' }).Blocks[1]
+    $lost = Read-Clip 'clp-bass'
     $copy = Wait-RecoveryCopy
     $killed = Stop-PlayOutright $crashPlay
     Stop-Bridge (Join-Path $work 'crash-1-hocket-mcp.stderr.log') | Out-Null
@@ -529,9 +543,9 @@ try {
     $text = if (Test-Path $log) { [IO.File]::ReadAllText($log) } else { '' }
     $copyAfter = @(Get-RecoveryCopies $ourCopies)
 
-    $asked = $exited -and $crashPlay.ExitCode -eq 1 -and $text -match 'This project has a recovery copy, written' `
-        -and $text -match 'Changes: rewrote the notes of 1 clip file' -and $text -match 'Nothing was played' -and $text -match '  --recover  ' `
-        -and $text -match '  --discard-recovery  ' -and $text -notmatch '(?m)^Playing on' -and $copyAfter.Count -eq 1 -and $copyAfter[0].Copy -eq $kept[0].Copy
+    $asked = $exited -and $crashPlay.ExitCode -eq 1 -and $text -cmatch 'This project has a recovery copy, written' `
+        -and $text -cmatch 'Changes: rewrote the notes of 1 clip file' -and $text -cmatch 'Nothing was played' -and $text -cmatch '  --recover  ' `
+        -and $text -cmatch '  --discard-recovery  ' -and $text -cnotmatch '(?m)^Playing on' -and $copyAfter.Count -eq 1 -and $copyAfter[0].Copy -eq $kept[0].Copy
     Add-Result "${crash}: plain --play stops and asks, without opening the device" $asked `
         $(if ($asked) { (($text -split "`r?`n") | Select-Object -First 1) } elseif (-not $exited) { "it was still running after 20 s; see $log" } else { "exit code $($crashPlay.ExitCode); see $log" })
 
@@ -542,13 +556,13 @@ try {
 
     Start-Bridge | Out-Null
     $recoveredLine = (Select-String -Path $log -Pattern '^Recovered: ' | Select-Object -First 1).Line
-    $entries = @((Invoke-Tool 'history').Text -split "`n" | Where-Object { $_ -match '^#\d+ ' })
-    $recovered = (Invoke-Tool 'read_clip' @{ clip_id = 'clp-bass' }).Blocks[1]
+    $entries = @((Invoke-Tool 'history').Text -split "`n" | Where-Object { $_ -cmatch '^#\d+ ' })
+    $recovered = Read-Clip 'clp-bass'
     $undo = Invoke-Tool 'undo' @{ force = $true }
-    $undone = (Invoke-Tool 'read_clip' @{ clip_id = 'clp-bass' }).Blocks[1]
+    $undone = Read-Clip 'clp-bass'
     $gone = Wait-RecoveryCopyGone
 
-    $played = $recoveredLine -and $entries.Count -eq 1 -and $entries[0] -match '^#\d+ Lee: recovered the unsaved changes in the recovery copy written ' `
+    $played = $recoveredLine -and $entries.Count -eq 1 -and $entries[0] -cmatch '^#\d+ Lee: recovered the unsaved changes in the recovery copy written ' `
         -and (Test-SameText $lost $recovered) -and -not $undo.IsError -and (Test-SameText $saved $undone) -and $null -ne $gone
     Add-Result "${crash}: --recover plays the change as one entry, which undo takes back" $played `
         $(if ($played) { "$($entries[0]); undone, and the copy removed" } else { "history: $($entries -join ' | '); clip recovered: $(Test-SameText $lost $recovered); undo: $(($undo.Text -split "`n")[0]); clip back: $(Test-SameText $saved $undone); copy removed: $($null -ne $gone); see $log" })
@@ -556,7 +570,7 @@ try {
     # The recovered changes, undone and never saved: the copy was filed with the kept saves before it went.
     $undoneLine = (Select-String -Path $log -Pattern '^The recovered changes aren''t in the project any more' | Select-Object -First 1).Line
     $filedOnUndo = @(Get-DiscardedRecoveries '*the change a crash would lose*')
-    $keptOnUndo = $undoneLine -like '*is filed as save #*, a discarded recovery copy, *' -and $filedOnUndo.Count -eq 1
+    $keptOnUndo = $undoneLine -clike '*is filed as save #*, a discarded recovery copy, *' -and $filedOnUndo.Count -eq 1
     Add-Result "${crash}: undoing the recovered entry files the copy as a kept save first" $keptOnUndo `
         $(if ($keptOnUndo) { "$($filedOnUndo[0].Name): $undoneLine" } else { "said: '$undoneLine'; kept saves holding the change: $($filedOnUndo.Count); see $log" })
 
@@ -578,13 +592,13 @@ try {
     $checkLog = Join-Path $work 'crash-4-check.log'
     $checked = $keptSaves.Count -eq 1 -and (Invoke-Logged $headless @('--check', $keptSaves[0].FullName) $checkLog) -eq 0
     Start-Bridge | Out-Null
-    $playing = (Invoke-Tool 'read_clip' @{ clip_id = 'clp-bass' }).Blocks[1]
+    $playing = Read-Clip 'clp-bass'
     Stop-Bridge (Join-Path $work 'crash-4-hocket-mcp.stderr.log') | Out-Null
     $copiesLeft = @(Get-RecoveryCopies $ourCopies).Count
 
-    $filed = $filedLine -and $keptSaves.Count -eq 1 -and $keptClip -like '*a second change a crash would lose*' -and $checked -and (Test-SameText $saved $playing) -and $copiesLeft -eq 0
+    $filed = $filedLine -and $keptSaves.Count -eq 1 -and $keptClip -clike '*a second change a crash would lose*' -and $checked -and (Test-SameText $saved $playing) -and $copiesLeft -eq 0
     Add-Result "${crash}: --discard-recovery files the copy as a kept save, and plays the files as saved" $filed `
-        $(if ($filed) { "$($keptSaves[0].Name); --check: $((Get-Content $checkLog | Select-Object -First 1))" } else { "filed: '$filedLine'; kept saves: $($keptSaves.Count); kept clip has the change: $($keptClip -like '*a second change*'); --check OK: $checked; playing the saved clip: $(Test-SameText $saved $playing); copies left: $copiesLeft; see $log" })
+        $(if ($filed) { "$($keptSaves[0].Name); --check: $((Get-Content $checkLog | Select-Object -First 1))" } else { "filed: '$filedLine'; kept saves: $($keptSaves.Count); kept clip has the change: $($keptClip -clike '*a second change*'); --check OK: $checked; playing the saved clip: $(Test-SameText $saved $playing); copies left: $copiesLeft; see $log" })
 
     #--------------------------------------------------------------------------
     # --play's keys (SPEC §4.5): S saves as the person; a save refused for a file changed
@@ -594,32 +608,36 @@ try {
     Start-Bridge | Out-Null
 
     Invoke-Tool 'write_clip' @{ clip_id = 'clp-bass'; notes = "# acceptance: saved with S`n@length 2bars`n" } | Out-Null
-    $sText = (Invoke-Tool 'read_clip' @{ clip_id = 'clp-bass' }).Blocks[1]
+    $sText = Read-Clip 'clp-bass'
     $before = Measure-LogLines $log '^Saved: '
     $typed = Send-Keys $crashPlay 's'
     $savedLine = Wait-NewLogLine $log '^Saved: ' $before
     $onDisk = [IO.File]::ReadAllText($clipFile)
-    $sSaved = $typed -eq 0 -and $savedLine -like 'Saved: wrote clips/bass.notes; the version it replaced is kept as save #*' -and (Test-SameText $sText $onDisk)
+    $sSaved = $typed -eq 0 -and $savedLine -clike 'Saved: wrote clips/bass.notes; the version it replaced is kept as save #*' -and (Test-SameText $sText $onDisk)
     Add-Result "${keys}: S saves, as the person at the console" $sSaved `
         $(if ($sSaved) { $savedLine } else { "Send-Keys exit code $typed; line: '$savedLine'; on disk: $(Test-SameText $sText $onDisk); see $log" })
 
     $byHand = "# acceptance: Lee's edit by hand, not taken in`n@length 2bars`n"
     [IO.File]::WriteAllText($clipFile, $byHand, $utf8)
     Invoke-Tool 'write_clip' @{ clip_id = 'clp-bass'; notes = "# acceptance: saved over the edit with O`n@length 2bars`n" } | Out-Null
-    $oText = (Invoke-Tool 'read_clip' @{ clip_id = 'clp-bass' }).Blocks[1]
+    $oText = Read-Clip 'clp-bass'
     $before = Measure-LogLines $log '^Didn''t save, so as not to overwrite'
     Send-Keys $crashPlay 's' | Out-Null
     $refusedLine = Wait-NewLogLine $log '^Didn''t save, so as not to overwrite' $before
+    $refusedSeen = [Diagnostics.Stopwatch]::StartNew()
     $offered = Select-String -Path $log -Pattern '^Press O to save over it anyway' -Quiet
     $stillByHand = Test-SameText $byHand ([IO.File]::ReadAllText($clipFile))
 
     $before = Measure-LogLines $log '^Saved: '
+    # --play takes an O sooner than a second after the refusal for typing, not an answer.
+    $wait = 1200 - $refusedSeen.ElapsedMilliseconds
+    if ($wait -gt 0) { Start-Sleep -Milliseconds $wait }
     $typed = Send-Keys $crashPlay 'o'
     $overLine = Wait-NewLogLine $log '^Saved: ' $before
     $keptByHand = @(Get-ChildItem -LiteralPath (Join-Path $project '.hocket\saves') -Directory | Where-Object { $_.Name -like '* changed outside Hocket' } |
                     Where-Object { Test-SameText $byHand ([IO.File]::ReadAllText((Join-Path $_.FullName 'clips\bass.notes'))) })
-    $oSaved = $refusedLine -like '*clips/bass.notes changed outside Hocket*' -and $offered -and $stillByHand -and $typed -eq 0 `
-        -and $overLine -like 'Saved: wrote clips/bass.notes; the version it replaced is kept as save #*, changed outside Hocket, *' `
+    $oSaved = $refusedLine -clike '*clips/bass.notes changed outside Hocket*' -and $offered -and $stillByHand -and $typed -eq 0 `
+        -and $overLine -clike 'Saved: wrote clips/bass.notes; the version it replaced is kept as save #*, changed outside Hocket, *' `
         -and (Test-SameText $oText ([IO.File]::ReadAllText($clipFile))) -and $keptByHand.Count -eq 1
     Add-Result "${keys}: S won't save over a file changed outside Hocket, and O then does, keeping it first" $oSaved `
         $(if ($oSaved) { $overLine } else { "refused: '$refusedLine'; offered: $([bool] $offered); untouched until O: $stillByHand; after O: '$overLine'; kept: $($keptByHand.Count); see $log" })
