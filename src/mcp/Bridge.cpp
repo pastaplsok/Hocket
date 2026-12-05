@@ -4,6 +4,7 @@
 #include "api/Tools.h"
 #include "core/Paths.h"
 #include "core/project/Rules.h"
+#include "core/project/StrictJson.h"
 
 #include <algorithm>
 #include <array>
@@ -20,6 +21,7 @@ namespace
     constexpr int invalidRequest = -32600;
     constexpr int methodNotFound = -32601;
     constexpr int invalidParams = -32602;
+    constexpr int internalErrorCode = -32603;
 
     constexpr std::size_t maxNameLength = 64; // hello's limit for names and labels
 
@@ -60,6 +62,19 @@ namespace
         return api::durationText (std::chrono::ceil<std::chrono::seconds> (duration));
     }
 
+    // Values are read by reference, never copied: nlohmann copies by recursion.
+    const Json& emptyObject()
+    {
+        static const Json empty = Json::object();
+        return empty;
+    }
+
+    // "16 MiB (16777216 bytes)"
+    std::string capText()
+    {
+        return std::to_string (api::maxMessageBytes / (1024 * 1024)) + " MiB (" + std::to_string (api::maxMessageBytes) + " bytes)";
+    }
+
     std::string errorMessage (const Json& response)
     {
         const auto& error = response.at ("error");
@@ -78,16 +93,65 @@ Bridge::Bridge (BridgeOptions bridgeOptions)
 
 std::string Bridge::handleMessage (std::string_view message)
 {
-    Json request;
-
+    // Anything thrown is answered, and the bridge goes on: if it ended, the
+    // client would lose Hocket's tools, and a new bridge is a new author.
     try
     {
-        request = Json::parse (message);
+        return handleRequest (message);
     }
-    catch (const Json::parse_error& error)
+    catch (const std::exception& error)
     {
-        return errorReply (nullptr, parseError, std::string ("the message isn't valid JSON: ") + error.what());
+        return internalError (message, error.what());
     }
+    catch (...)
+    {
+        return internalError (message, "an exception that isn't a std::exception");
+    }
+}
+
+std::string Bridge::handleOversized (std::string_view start)
+{
+    log ("refused a message over " + capText());
+    return errorReply (api::requestIdIn (start), invalidRequest,
+                       "the message is longer than the " + capText() + " hocket-mcp takes in one, so it wasn't read or sent to Hocket");
+}
+
+std::string Bridge::internalError (std::string_view message, const std::string& what)
+{
+    try
+    {
+        log ("internal error: " + what);
+        return errorReply (api::requestIdIn (message), internalErrorCode,
+                           "hocket-mcp hit an internal error while handling this message (" + what + "), and carries on. If it was a tool "
+                           "call, it may or may not have reached Hocket, so check before trying again");
+    }
+    catch (...)
+    {
+        return R"({"jsonrpc": "2.0", "id": null, "error": {"code": -32603, "message": "hocket-mcp hit an internal error"}})";
+    }
+}
+
+std::string Bridge::handleRequest (std::string_view message)
+{
+    if (message.size() > api::maxMessageBytes)
+        return errorReply (api::requestIdIn (message), invalidRequest,
+                           "the message is " + std::to_string (message.size()) + " bytes, but hocket-mcp takes at most " + capText()
+                               + " in one, so nothing was sent to Hocket");
+
+    // With Hocket's limits (SPEC §4.1), so nothing read can be too deep to copy.
+    auto read = project::readJson (message);
+
+    if (! read.value)
+    {
+        const auto code = read.problem == project::JsonRead::Problem::syntax           ? parseError
+                        : read.problem == project::JsonRead::Problem::numberOutOfRange ? invalidParams
+                                                                                         : invalidRequest;
+        const auto where = read.problem == project::JsonRead::Problem::syntax ? std::string() : " (at byte " + std::to_string (read.offset) + ")";
+        return errorReply (api::requestIdIn (message), code,
+                           "the message " + read.detail + where + (read.problem == project::JsonRead::Problem::syntax ? "" : ", so nothing was sent to Hocket"));
+    }
+
+    const Json& request = *read.value;
 
     if (request.is_array())
         return errorReply (nullptr, invalidRequest, "batches aren't supported; send one request per message");
@@ -109,7 +173,7 @@ std::string Bridge::handleMessage (std::string_view message)
         return errorReply (id, invalidRequest, "a request's \"method\" must be a string");
 
     const auto method = request.at ("method").get<std::string>();
-    const auto params = request.contains ("params") ? request.at ("params") : Json::object();
+    const Json& params = request.contains ("params") ? request.at ("params") : emptyObject();
 
     if (method == "initialize")
         return resultReply (id, initialize (params));
@@ -324,9 +388,27 @@ std::string workingFolderName()
     return error ? std::string() : fitName (utf8FromPath (folder.filename()));
 }
 
-// Not yet: bug sweep area 4, finding 2: the whole line, however long.
-LineRead readMessageLine (std::istream& in, std::string& line, std::size_t)
+LineRead readMessageLine (std::istream& in, std::string& line, std::size_t maxBytes)
 {
-    return std::getline (in, line) ? LineRead::line : LineRead::end;
+    line.clear();
+    auto* buffer = in.rdbuf();
+    bool any = false;
+    bool tooLong = false;
+
+    for (auto c = buffer->sbumpc(); c != std::char_traits<char>::eof(); c = buffer->sbumpc())
+    {
+        any = true;
+
+        if (c == '\n')
+            return tooLong ? LineRead::tooLong : LineRead::line;
+
+        if (line.size() < maxBytes)
+            line += static_cast<char> (c);
+        else
+            tooLong = true;
+    }
+
+    in.setstate (std::ios::eofbit);
+    return ! any ? LineRead::end : tooLong ? LineRead::tooLong : LineRead::line;
 }
 }

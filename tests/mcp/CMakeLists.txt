@@ -32,5 +32,3 @@ add_test(NAME hocket_mcp_stdio_limits
         "-DHOCKET_MCP=$<TARGET_FILE:hocket_mcp>"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/stdio-limits"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/StdioLimitsTest.cmake")
-# Not yet: bug sweep area 4, findings 2 and 3.
-set_tests_properties(hocket_mcp_stdio_limits PROPERTIES WILL_FAIL TRUE)

@@ -82,8 +82,9 @@ namespace
         std::string text (const std::string& tool, const Json& arguments = Json::object())
         {
             std::string joined;
+            const auto result = call (tool, arguments); // kept: a range-for over a temporary's member would dangle
 
-            for (const auto& block : call (tool, arguments).at ("content"))
+            for (const auto& block : result.at ("content"))
                 joined += (joined.empty() ? "" : "\n\n") + block.at ("text").get<std::string>();
 
             return joined;
@@ -109,7 +110,7 @@ namespace
 //==============================================================================
 // Finding 2 and 3: hocket-mcp ended on input it parsed but couldn't handle.
 
-TEST_CASE ("area 4 #3: the bridge answers a number out of range as an argument error, and goes on" * doctest::should_fail())
+TEST_CASE ("area 4 #3: the bridge answers a number out of range as an argument error, and goes on")
 {
     Fixture fixture;
     mcp::Bridge bridge (fixture.options());
@@ -122,7 +123,7 @@ TEST_CASE ("area 4 #3: the bridge answers a number out of range as an argument e
     CHECK (replyTo (bridge, R"({"jsonrpc": "2.0", "id": 5, "method": "ping"})").contains ("result"));
 }
 
-TEST_CASE ("area 4 #2: the bridge answers a message nested too deep with an error" * doctest::skip())
+TEST_CASE ("area 4 #2: the bridge answers a message nested too deep with an error")
 {
     // 100,000 deep overflowed hocket-mcp's stack, in the throwaway test.
     Fixture fixture;
@@ -132,7 +133,7 @@ TEST_CASE ("area 4 #2: the bridge answers a message nested too deep with an erro
     CHECK (response.at ("error").at ("code") == -32600);
 }
 
-TEST_CASE ("area 4 #2: the bridge refuses a message over maxMessageBytes" * doctest::should_fail())
+TEST_CASE ("area 4 #2: the bridge refuses a message over maxMessageBytes")
 {
     Fixture fixture;
     mcp::Bridge bridge (fixture.options());
@@ -145,7 +146,7 @@ TEST_CASE ("area 4 #2: the bridge refuses a message over maxMessageBytes" * doct
     CHECK (contains (response.at ("error").at ("message").get<std::string>(), "16 MiB"));
 }
 
-TEST_CASE ("area 4 #2: the bridge keeps at most maxBytes of a line in memory" * doctest::should_fail())
+TEST_CASE ("area 4 #2: the bridge keeps at most maxBytes of a line in memory")
 {
     std::istringstream in ("abc\n0123456789ABCDEF\nxyz");
     std::string line;

@@ -7,6 +7,8 @@
 // refuses a client from another build, so the tools a client was shown are
 // the ones the DAW runs.
 
+#include <nlohmann/json.hpp>
+
 #include <chrono>
 #include <cstddef>
 #include <string>
@@ -51,4 +53,9 @@ namespace hocket::api
     // random source, as 32 hex digits; empty if the OS can't supply them. Make
     // one when the client starts and send it on every connection.
     std::string makeSessionId();
+
+    // The ID of a JSON-RPC request that can't be read whole (too long, too
+    // deep, or not JSON after its ID), for its error reply: found by skimming
+    // the outermost object's members, without parsing them; null if it has none.
+    nlohmann::json requestIdIn (std::string_view message);
 }

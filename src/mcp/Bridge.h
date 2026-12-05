@@ -44,8 +44,13 @@ namespace hocket::mcp
         explicit Bridge (BridgeOptions options);
 
         // A message from the MCP client. Returns the reply, or an empty string
-        // when there's none (notifications, and responses to the client's own requests).
+        // when there's none (notifications, and responses to the client's own
+        // requests). Never throws: anything thrown is answered with an error.
         std::string handleMessage (std::string_view message);
+
+        // A message too long to take (readMessageLine's tooLong), of which only
+        // its start was kept: it's refused, naming its request if it can.
+        std::string handleOversized (std::string_view start);
 
     private:
         BridgeOptions options;
@@ -55,6 +60,8 @@ namespace hocket::mcp
         std::string lastToken; // of the DAW last connected to; a new one means it restarted
         bool restarted = false; // not yet told to the model
 
+        std::string handleRequest (std::string_view message);
+        std::string internalError (std::string_view message, const std::string& what);
         nlohmann::json initialize (const nlohmann::json& params);
         std::string callTool (const nlohmann::json& id, const nlohmann::json& params);
         std::string connect(); // returns an error for the model, or an empty string

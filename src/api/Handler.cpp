@@ -59,16 +59,6 @@ namespace
         return empty;
     }
 
-    // The ID of a request that can't be read whole, if one can be found, for its error reply.
-    Json idIn (std::string_view message)
-    {
-        if (const auto text = project::memberText (message, "id"); text && text->size() <= 256)
-            if (auto read = project::readJson (*text); read.value && (read.value->is_string() || read.value->is_number_integer()))
-                return std::move (*read.value);
-
-        return nullptr;
-    }
-
     // "16 MiB (16777216 bytes)"
     std::string bytesText (std::size_t bytes)
     {
@@ -235,10 +225,10 @@ Reply Handler::handleOversized (int connectionId, std::size_t bytes, std::string
     if (! connection->second)
     {
         log ("refused a connection: " + helloTooBigText (bytes));
-        return { errorReply (idIn (start.substr (0, maxHelloBytes)), invalidRequest, helloTooBigText (bytes)), true };
+        return { errorReply (requestIdIn (start.substr (0, maxHelloBytes)), invalidRequest, helloTooBigText (bytes)), true };
     }
 
-    return { errorReply (idIn (start), invalidRequest, tooBigText (bytes)) };
+    return { errorReply (requestIdIn (start), invalidRequest, tooBigText (bytes)) };
 }
 
 Reply Handler::internalError (int connectionId, std::string_view, const std::string& what)
@@ -285,10 +275,10 @@ Reply Handler::handleRequest (int connectionId, std::string_view message)
 
     // Before hello, only something the size of a hello is read at all (SPEC §6.3).
     if (! helloDone && message.size() > maxHelloBytes)
-        return fail (idIn (message.substr (0, maxHelloBytes)), invalidRequest, helloTooBigText (message.size()));
+        return fail (requestIdIn (message.substr (0, maxHelloBytes)), invalidRequest, helloTooBigText (message.size()));
 
     if (message.size() > maxMessageBytes)
-        return fail (idIn (message), invalidRequest, tooBigText (message.size()));
+        return fail (requestIdIn (message), invalidRequest, tooBigText (message.size()));
 
     // With Hocket's limits (SPEC §4.1), so nothing read can be too deep to copy.
     auto read = project::readJson (message);
@@ -300,7 +290,7 @@ Reply Handler::handleRequest (int connectionId, std::string_view message)
                                                                                          : invalidRequest;
         const auto where = read.problem == project::JsonRead::Problem::syntax ? std::string() : " (at byte " + std::to_string (read.offset) + ")";
 
-        return fail (idIn (message), code, "the message " + read.detail + where + (helloDone ? ", so nothing was carried out" : ""));
+        return fail (requestIdIn (message), code, "the message " + read.detail + where + (helloDone ? ", so nothing was carried out" : ""));
     }
 
     const Json& request = *read.value;

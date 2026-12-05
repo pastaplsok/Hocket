@@ -118,8 +118,18 @@ int main (int argc, char* argv[])
     hocket::mcp::Bridge bridge (std::move (bridgeOptions));
     std::string line;
 
-    while (hocket::mcp::readMessageLine (std::cin, line, hocket::api::maxMessageBytes) != hocket::mcp::LineRead::end)
+    for (auto read = hocket::mcp::readMessageLine (std::cin, line, hocket::api::maxMessageBytes); read != hocket::mcp::LineRead::end;
+         read = hocket::mcp::readMessageLine (std::cin, line, hocket::api::maxMessageBytes))
     {
+        // Only its start was kept (SPEC §6.3).
+        if (read == hocket::mcp::LineRead::tooLong)
+        {
+            auto reply = bridge.handleOversized (line) + '\n';
+            std::fwrite (reply.data(), 1, reply.size(), stdout);
+            std::fflush (stdout);
+            continue;
+        }
+
         if (! line.empty() && line.back() == '\r')
             line.pop_back();
 
