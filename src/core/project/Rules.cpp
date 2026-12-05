@@ -375,12 +375,19 @@ std::optional<std::string> clipFileProblem (std::string_view file)
     constexpr std::string_view folder = "clips/";
     constexpr std::string_view extension = ".notes";
 
-    if (file.starts_with (folder) && file.ends_with (extension) && file.size() > folder.size() + extension.size()
-        && isHyphenatedName (file.substr (folder.size(), file.size() - folder.size() - extension.size())))
-        return {};
+    if (! file.starts_with (folder) || ! file.ends_with (extension) || file.size() <= folder.size() + extension.size()
+        || ! isHyphenatedName (file.substr (folder.size(), file.size() - folder.size() - extension.size())))
+        return singleQuoted (file) + " isn't a valid clip file: clip files are 'clips/<name>.notes' "
+                                     "with a lowercase, hyphenated name, e.g. 'clips/bass-verse.notes'";
 
-    return singleQuoted (file) + " isn't a valid clip file: clip files are 'clips/<name>.notes' "
-                                 "with a lowercase, hyphenated name, e.g. 'clips/bass-verse.notes'";
+    // Windows 10 and earlier open the device, whatever the extension, so a
+    // save would write to it, or fail (SPEC §4.4).
+    if (const auto name = file.substr (folder.size(), file.size() - folder.size() - extension.size()); isWindowsDeviceName (name))
+        return singleQuoted (file) + " can't be a clip file: Windows 10 and earlier take " + singleQuoted (name)
+             + " for a device, whatever comes after the dot, as they do con, prn, aux, nul, com0 to com9 and lpt0 to lpt9. "
+               "Name it something else, e.g. 'clips/" + std::string (name) + "-2.notes'";
+
+    return {};
 }
 
 std::optional<std::string> songLengthProblem (notes::Meter meter, notes::Ticks start, notes::Ticks end)

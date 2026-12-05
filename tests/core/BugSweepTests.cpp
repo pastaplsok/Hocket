@@ -323,7 +323,7 @@ TEST_CASE ("sweep 3, finding 4: a time signature change keeps the loop region wi
 //==============================================================================
 // Finding 5: a clip file named for a Windows device.
 
-TEST_CASE ("sweep 3, finding 5: a clip file can't be named for a Windows device, in the bus or the reader" * doctest::should_fail())
+TEST_CASE ("sweep 3, finding 5: a clip file can't be named for a Windows device, in the bus or the reader")
 {
     for (const auto* file : { "clips/aux.notes", "clips/con.notes", "clips/nul.notes", "clips/prn.notes", "clips/com1.notes", "clips/lpt9.notes" })
     {

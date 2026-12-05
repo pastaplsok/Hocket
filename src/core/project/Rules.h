@@ -118,7 +118,8 @@ namespace hocket::project
     std::vector<DrumMapProblem> buildDrumMap (std::span<const DrumMapEntry> entries, notes::DrumMap& map);
 
     //==============================================================================
-    // "clips/<name>.notes", with a hyphenated name (isHyphenatedName).
+    // "clips/<name>.notes", with a hyphenated name (isHyphenatedName) that
+    // isn't a Windows device's (isWindowsDeviceName).
     std::optional<std::string> clipFileProblem (std::string_view file);
 
     // A song is at most maxSongLengthInBars long, so a clip from start to end
