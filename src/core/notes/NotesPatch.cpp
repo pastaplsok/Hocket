@@ -158,6 +158,17 @@ namespace
         return { std::move (parsed.clip), {} };
     }
 
+    // Full-line comments as read_clip shows them, for messages: "'# intro' and '# verse'".
+    std::string commentLines (const std::vector<std::string>& comments)
+    {
+        std::vector<std::string> quoted;
+
+        for (const auto& text : comments)
+            quoted.push_back ("'#" + text + "'");
+
+        return join (quoted, " and ");
+    }
+
     // "1.3 E2", "2.2 snare"
     std::string noteName (const Note& note, Meter meter, const DrumMap* drumMap)
     {
@@ -217,6 +228,12 @@ PatchResult patch (const Clip& clip, std::span<const PatchEdit> edits, Meter met
             if (! old.clip)
                 return fail (old.error);
 
+            // A full-line comment in old is matched against those above the
+            // line after it, so one after the last line is above none.
+            if (! old.clip->footer.empty())
+                return fail ("'s old ends with " + commentLines (old.clip->footer) + ", with no note line after it. In old, a full-line comment "
+                             "must be the one above the stored line of the note after it, so put it above that note, or leave it out");
+
             for (const auto& wanted : old.clip->notes)
             {
                 const auto name = noteName (wanted, meter, drumMap);
@@ -256,6 +273,16 @@ PatchResult patch (const Clip& clip, std::span<const PatchEdit> edits, Meter met
                     if (storedText != wantedText)
                         differences.push_back ((storedText.empty() ? std::string ("no comment") : "the comment \"#" + std::string (*storedComment) + "\"")
                                                + ", not \"#" + *wanted.comments.trailing + "\"");
+                }
+
+                // Full-line comments above it must be those above the stored line.
+                if (! wanted.comments.leading.empty())
+                {
+                    const auto above = mergedComments (working, line).leading;
+
+                    if (above != wanted.comments.leading)
+                        differences.push_back ((above.empty() ? std::string ("no comment above it") : commentLines (above) + " above it") + ", not "
+                                               + commentLines (wanted.comments.leading));
                 }
 
                 if (! differences.empty())

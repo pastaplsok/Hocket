@@ -28,9 +28,12 @@ namespace hocket::notes
 
     // Applies the edits in order, each to the clip the one before left, all or
     // none. Positions are the clip's own; drum names are read with drumMap.
-    // A trailing comment in old must be its stored line's; a line in old
-    // without one matches whatever its stored line has. A comment stays with
-    // its line while any of that line's notes remain. The clip that results
-    // still has to be checked as write_clip checks any clip.
+    // A comment in old must be its stored line's: a trailing one its trailing
+    // one, full-line ones those above it; a line in old without one matches
+    // whatever its stored line has, and a full-line comment after old's last
+    // note, above no line, is refused. A comment stays with its line while
+    // any of that line's notes remain. In new, a full-line comment goes above
+    // the line after it, or at the clip's end after the last. The clip that
+    // results still has to be checked as write_clip checks any clip.
     PatchResult patch (const Clip& clip, std::span<const PatchEdit> edits, Meter meter, const DrumMap* drumMap);
 }

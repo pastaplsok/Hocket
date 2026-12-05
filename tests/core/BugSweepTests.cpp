@@ -417,7 +417,7 @@ TEST_CASE ("sweep 3, finding 6: a UTF-8 byte order mark is taken at the start of
 //==============================================================================
 // Finding 7: patch_clip's full-line comments.
 
-TEST_CASE ("sweep 3, finding 7: a full-line comment in patch_clip's old must be the one above the stored line" * doctest::should_fail())
+TEST_CASE ("sweep 3, finding 7: a full-line comment in patch_clip's old must be the one above the stored line")
 {
     const auto clip = parsedNotes ("@length 1bar\n\n# keep me\n1.1 C3 1/4 v100\n1.2 D3 1/4 v100\n");
 
