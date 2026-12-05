@@ -3,6 +3,7 @@
 #include "core/notes/NotesSyntax.h"
 
 #include <algorithm>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -184,6 +185,24 @@ namespace
         return std::nullopt;
     }
 
+    // A comment is compared by its text without the spaces at its ends,
+    // wherever it sits; one with nothing else is no comment (SPEC §6.2).
+    std::vector<std::string> comparable (const std::vector<std::string>& comments)
+    {
+        std::vector<std::string> texts;
+
+        for (const auto& comment : comments)
+            if (auto text = trimmed (comment); ! text.empty())
+                texts.push_back (std::move (text));
+
+        return texts;
+    }
+
+    std::string comparable (const std::optional<std::string>& comment)
+    {
+        return comment ? trimmed (*comment) : std::string();
+    }
+
     // Takes a note out, leaving its line's comments with what's left of the line.
     void removeNote (Clip& clip, std::size_t index)
     {
@@ -230,7 +249,7 @@ PatchResult patch (const Clip& clip, std::span<const PatchEdit> edits, Meter met
 
             // A full-line comment in old is matched against those above the
             // line after it, so one after the last line is above none.
-            if (! old.clip->footer.empty())
+            if (! comparable (old.clip->footer).empty())
                 return fail ("'s old ends with " + commentLines (old.clip->footer) + ", with no note line after it. In old, a full-line comment "
                              "must be the one above the stored line of the note after it, so put it above that note, or leave it out");
 
@@ -256,6 +275,9 @@ PatchResult patch (const Clip& clip, std::span<const PatchEdit> edits, Meter met
 
                 const auto& stored = working.notes[*index];
                 const auto line = lineOf (working, stored);
+                const auto storedComments = mergedComments (working, line);
+                const auto wantedLeading = comparable (wanted.comments.leading);
+                const auto wantedTrailing = comparable (wanted.comments.trailing);
                 std::vector<std::string> differences;
 
                 if (stored.length != wanted.length)
@@ -264,26 +286,15 @@ PatchResult patch (const Clip& clip, std::span<const PatchEdit> edits, Meter met
                 if (stored.velocity != wanted.velocity)
                     differences.push_back ("velocity v" + std::to_string (stored.velocity) + ", not v" + std::to_string (wanted.velocity));
 
-                if (wanted.comments.trailing && ! trimmed (*wanted.comments.trailing).empty())
-                {
-                    const auto storedComment = mergedComments (working, line).trailing;
-                    const auto storedText = storedComment ? trimmed (*storedComment) : std::string();
-                    const auto wantedText = trimmed (*wanted.comments.trailing);
+                // Comments, the same way at a line's end and above it.
+                if (! wantedTrailing.empty() && comparable (storedComments.trailing) != wantedTrailing)
+                    differences.push_back ((storedComments.trailing ? "the comment \"#" + *storedComments.trailing + "\"" : std::string ("no comment"))
+                                           + ", not \"#" + *wanted.comments.trailing + "\"");
 
-                    if (storedText != wantedText)
-                        differences.push_back ((storedText.empty() ? std::string ("no comment") : "the comment \"#" + std::string (*storedComment) + "\"")
-                                               + ", not \"#" + *wanted.comments.trailing + "\"");
-                }
-
-                // Full-line comments above it must be those above the stored line.
-                if (! wanted.comments.leading.empty())
-                {
-                    const auto above = mergedComments (working, line).leading;
-
-                    if (above != wanted.comments.leading)
-                        differences.push_back ((above.empty() ? std::string ("no comment above it") : commentLines (above) + " above it") + ", not "
-                                               + commentLines (wanted.comments.leading));
-                }
+                if (! wantedLeading.empty() && comparable (storedComments.leading) != wantedLeading)
+                    differences.push_back ((comparable (storedComments.leading).empty() ? std::string ("no comment above it")
+                                                                                       : commentLines (storedComments.leading) + " above it")
+                                           + ", not " + commentLines (wanted.comments.leading));
 
                 if (! differences.empty())
                     return failShowing (": " + name + " is in the clip, but with " + join (differences, " and "),

@@ -817,7 +817,7 @@ TEST_CASE ("review 3: a line's comments go to a note the same edit adds at its p
 //==============================================================================
 // Review 4: comments in old compared one way at a line's end, another above it.
 
-TEST_CASE ("review 4: a comment in old is compared the same way wherever it sits" * doctest::should_fail())
+TEST_CASE ("review 4: a comment in old is compared the same way wherever it sits")
 {
     const auto stored = "@length 1bar\n\n# keep me\n1.1 C3 1/4 v100  # root\n1.2 D3 1/4 v100\n";
 
