@@ -66,6 +66,8 @@ Traps found while building Hocket, moved here from PROGRESS.md on 2026-11-27. CL
 - **IXWebSocket's client always sends an `Origin` header** (`ws://host:port`) unless you set your own; it can't be left out. The server's web-page check accepts `ws://` and `wss://` origins for that reason.
 - **IXWebSocket servers send in blocking mode** with no timeout by default; pass `sendTimeoutSeconds` (`Server.cpp` uses 2).
 - **nlohmann `json` sorts object keys**; use `ordered_json` where order matters (the project writer does). The token file's keys come out alphabetical, which is fine.
+- **nlohmann copies and dumps by recursion** (it parses and destroys without), so a value nested thousands deep overflows the stack when copied or written. Read JSON only through `project::readJson`, which refuses past 64 deep, and take members by reference (bug sweep area 4).
+- **A range-`for` over a member of a temporary dangles** in C++20: `for (const auto& block : call (tool).at ("content"))` destroys `call`'s result before the loop runs, and reads garbage (an empty text, in a test). Keep the temporary in a variable first.
 
 ## MCP, Claude Code and GitHub
 
