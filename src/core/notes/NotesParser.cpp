@@ -1,4 +1,5 @@
 #include "core/Utf8.h"
+#include "core/Quoting.h"
 #include "core/notes/Notes.h"
 #include "core/notes/NotesSyntax.h"
 
@@ -51,9 +52,10 @@ namespace
         return std::string_view::npos;
     }
 
+    // A value from outside, cut short when it's long (core/Quoting.h).
     std::string quoted (std::string_view text)
     {
-        return "'" + std::string (text) + "'";
+        return quotedInput (text);
     }
 
     bool isDigits (std::string_view text)

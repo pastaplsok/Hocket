@@ -1,4 +1,5 @@
 #include "mcp/Bridge.h"
+#include "core/Quoting.h"
 
 #include "api/TokenFile.h"
 #include "api/Tools.h"
@@ -189,7 +190,7 @@ std::string Bridge::handleRequest (std::string_view message)
     if (method == "tools/call")
         return callTool (id, params);
 
-    return errorReply (id, methodNotFound, "hocket-mcp has no method " + singleQuoted (method) + "; it serves initialize, ping, tools/list and tools/call");
+    return errorReply (id, methodNotFound, "hocket-mcp has no method " + quotedInput (method) + "; it serves initialize, ping, tools/list and tools/call");
 }
 
 Json Bridge::initialize (const Json& params)
@@ -217,7 +218,7 @@ Json Bridge::initialize (const Json& params)
     const auto known = std::ranges::find (protocolVersions, requested) != protocolVersions.end();
     const auto version = known ? requested : std::string (protocolVersions.front());
 
-    log ("client " + singleQuoted (clientName) + " " + clientVersion + ", MCP " + requested
+    log ("client " + quotedInput (clientName) + " " + excerpt (clientVersion) + ", MCP " + excerpt (requested)
          + (known ? "" : " (unknown; offered " + version + ")"));
 
     return {
@@ -245,7 +246,7 @@ std::string Bridge::callTool (const Json& id, const Json& params)
         for (const auto& tool : tools)
             names += (names.empty() ? "" : ", ") + tool.at ("name").get<std::string>();
 
-        return errorReply (id, invalidParams, "there's no tool " + singleQuoted (name) + "; the tools are " + names);
+        return errorReply (id, invalidParams, "there's no tool " + quotedInput (name) + "; the tools are " + names);
     }
 
     if (const auto error = connect(); ! error.empty())

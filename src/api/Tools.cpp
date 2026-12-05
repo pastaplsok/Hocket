@@ -1,4 +1,5 @@
 #include "api/Tools.h"
+#include "core/Quoting.h"
 #include "api/TextChanges.h"
 #include "core/notes/NotesPatch.h"
 #include "core/notes/NotesSyntax.h"
@@ -132,7 +133,7 @@ namespace
             const auto item = trimmed (std::string_view (text).substr (start, end - start));
             start = end + 1;
 
-            const auto what = "set_track: drum_map's " + doubleQuoted (item) + " isn't a change; ";
+            const auto what = "set_track: drum_map's " + quotedInput (item, '"') + " isn't a change; ";
             const std::string how = "write name=note to name a note (\"rim=37\"), -name to remove a name (\"-cabasa\"), and start with standard or empty "
                              "to begin from that map instead of the track's, e.g. \"standard, rim=37, -cabasa\"";
 
@@ -175,7 +176,7 @@ namespace
 
             if (problem != std::errc() || end2 != noteText.data() + noteText.size())
             {
-                error = "set_track: drum_map's " + doubleQuoted (item) + " needs a MIDI note number after the =, 0 to 127, e.g. \"rim=37\"";
+                error = "set_track: drum_map's " + quotedInput (item, '"') + " needs a MIDI note number after the =, 0 to 127, e.g. \"rim=37\"";
                 return std::nullopt;
             }
 
@@ -542,10 +543,10 @@ namespace
             const auto* parameter = std::ranges::find (parameters, key, &Parameter::name);
 
             if (parameter == parameters.end())
-                return prefix + "there's no argument " + singleQuoted (key) + "; " + takes;
+                return prefix + "there's no argument " + quotedInput (key) + "; " + takes;
 
             if (! hasType (value, parameter->type))
-                return prefix + singleQuoted (key) + " must be " + typeText (parameter->type) + ", not " + value.dump();
+                return prefix + singleQuoted (key) + " must be " + typeText (parameter->type) + ", not " + excerpt (value.dump (-1, ' ', false, Json::error_handler_t::replace));
         }
 
         for (const auto& parameter : parameters)
@@ -721,9 +722,9 @@ namespace
 
         if (! first || ! last)
             error = "read_clip: 'bars' is a bar of the clip, or a range of them, counted as its positions count them: \"5\" or \"5-8\", not "
-                  + doubleQuoted (text);
+                  + quotedInput (text, '"');
         else if (*first < 1 || *last > clipBars || *first > *last)
-            error = "read_clip: 'bars' " + doubleQuoted (text) + " isn't in the clip: " + clipBarsText + ", so bars run from 1 to "
+            error = "read_clip: 'bars' " + quotedInput (text, '"') + " isn't in the clip: " + clipBarsText + ", so bars run from 1 to "
                   + std::to_string (clipBars);
         else
             return std::pair { *first, *last };
@@ -1172,7 +1173,7 @@ namespace
                 steps.push_back (commands::SetLoopRegion { trimmed (region->substr (0, to)), trimmed (region->substr (to + 4)) });
             else
                 return failure ("transport: 'loop_region' is a start and an end, \"5.1 to 9.1\", or \"whole song\" to play the whole song, not "
-                                + doubleQuoted (*region));
+                                + quotedInput (*region, '"'));
         }
 
         if (const auto loop = optionalBool (arguments, "loop"))
@@ -1188,7 +1189,7 @@ namespace
             else if (*action == "stop")
                 steps.push_back (commands::Stop {});
             else
-                return failure ("transport: 'action' must be \"play\" or \"stop\", not " + doubleQuoted (*action));
+                return failure ("transport: 'action' must be \"play\" or \"stop\", not " + quotedInput (*action, '"'));
         }
 
         // In order, each saying what it did; one that fails stops the rest, and says which were done.

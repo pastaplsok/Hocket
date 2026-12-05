@@ -297,7 +297,7 @@ TEST_CASE ("review #8: the bridge refuses a message with more JSON values than m
     CHECK (took < 300ms);
 }
 
-TEST_CASE ("review #9: the bridge's errors quote a bad value cut to a few dozen characters, with its length" * doctest::should_fail())
+TEST_CASE ("review #9: the bridge's errors quote a bad value cut to a few dozen characters, with its length")
 {
     Setup setup;
     mcp::Bridge bridge (setup.options ("s1"));

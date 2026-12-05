@@ -79,6 +79,7 @@ namespace hocket::project
     std::string exampleObject (std::span<const KeySpec> keys);
 
     // "'text'" and "\"text\"", for messages.
+    // A value from the file, in quotes, cut short when it's long (core/Quoting.h).
     std::string singleQuoted (std::string_view text);
     std::string jsonQuoted (std::string_view text);
 

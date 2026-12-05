@@ -536,7 +536,7 @@ TEST_CASE ("review #8: after hello, a message with more JSON values than maxMess
     CHECK (took < 300ms);
 }
 
-TEST_CASE ("review #9: the API's errors quote a bad value cut to a few dozen characters, with its length" * doctest::should_fail())
+TEST_CASE ("review #9: the API's errors quote a bad value cut to a few dozen characters, with its length")
 {
     Fixture fixture;
     const auto [connection, shown] = fixture.hello ("Claude", "s1");

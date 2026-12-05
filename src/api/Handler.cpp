@@ -1,4 +1,5 @@
 #include "api/Handler.h"
+#include "core/Quoting.h"
 #include "api/Tools.h"
 #include "core/project/Rules.h"
 #include "core/project/StrictJson.h"
@@ -167,7 +168,7 @@ namespace
 
         for (const auto& [key, value] : params.items())
             if (! keys.contains (key))
-                return HelloError { invalidParams, "hello has no parameter " + singleQuoted (key) + "; " + format };
+                return HelloError { invalidParams, "hello has no parameter " + quotedInput (key) + "; " + format };
 
         author = { stringParam (params, "client"), stringParam (params, "session"), stringParam (params, "label") };
 
@@ -405,7 +406,7 @@ Reply Handler::handleRequest (int connectionId, std::string_view message)
         return { resultReply (id, { { "tools", toolDefinitions (options.idleTimeout) } }) };
 
     if (method != "tools/call")
-        return fail (id, methodNotFound, "there's no method " + singleQuoted (method) + "; the methods are hello, tools/list and tools/call");
+        return fail (id, methodNotFound, "there's no method " + quotedInput (method) + "; the methods are hello, tools/list and tools/call");
 
     if (! params.is_object() || ! params.contains ("name") || ! params.at ("name").is_string())
         return fail (id, invalidParams, R"(tools/call's params are {"name": "<tool>", "arguments": {...}})");
@@ -415,7 +416,7 @@ Reply Handler::handleRequest (int connectionId, std::string_view message)
     auto result = callTool (bus, author, name, arguments);
 
     if (! result)
-        return fail (id, invalidParams, "there's no tool " + singleQuoted (name) + "; the tools are " + toolNames (options.idleTimeout));
+        return fail (id, invalidParams, "there's no tool " + quotedInput (name) + "; the tools are " + toolNames (options.idleTimeout));
 
     // Tell the client what happened to its transaction while it wasn't looking.
     for (const auto& note : client->notes)

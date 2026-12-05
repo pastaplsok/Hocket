@@ -13,13 +13,15 @@
 namespace hocket
 {
     // Values longer than this many characters are cut to their first
-    // excerptCharacters.
-    inline constexpr std::size_t maxQuotedCharacters = 60;
+    // excerptCharacters. No valid name or ID is longer (a track's name is at
+    // most 100 bytes), so only a value that's wrong is ever cut.
+    inline constexpr std::size_t maxQuotedCharacters = 100;
     inline constexpr std::size_t excerptCharacters = 40;
 
     // The text, or, when it's longer than maxQuotedCharacters characters, its
     // first excerptCharacters, "…" and its length: "[0,0,0,0,…] (16777148
-    // bytes)". It never splits a character.
+    // bytes)". It never splits a character; a byte that isn't UTF-8 counts
+    // as one.
     std::string excerpt (std::string_view text);
 
     // The text in quotes, as excerpt cuts it: 'trk-bass', or

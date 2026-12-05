@@ -180,23 +180,20 @@ TEST_CASE ("review #7: JSON with more values than the reader allows is refused b
     CHECK (took < std::chrono::milliseconds (300));
 }
 
-TEST_CASE ("review #8: an error quotes a long bad value cut to a few dozen characters, with its length" * doctest::should_fail())
+TEST_CASE ("review #8: an error quotes a long bad value cut to a few dozen characters, with its length")
 {
     const std::string huge (1'000'000, 'x');
     const auto isShort = [] (const std::string& message) { return message.size() < 400; };
 
     CHECK (quotedInput ("trk-bass") == "'trk-bass'");
     CHECK (quotedInput (huge) == "'" + std::string (40, 'x') + "\xE2\x80\xA6' (1000000 bytes)");
-    CHECK (excerpt (std::string (59, 'y')) == std::string (59, 'y'));
+    CHECK (excerpt (std::string (100, 'y')) == std::string (100, 'y')); // no valid name or ID is longer
 
-    // Never part of a character: 30 two-byte letters and then many more.
-    const auto accented = excerpt (std::string (200, 'a') + std::string ("\xC3\xA9") + huge);
-    CHECK (accented.starts_with (std::string (40, 'a')));
-
+    // Whole characters: 101 two-byte letters, cut after 40 of them.
     std::string letters;
-    for (int i = 0; i < 100; ++i)
+    for (int i = 0; i < 101; ++i)
         letters += "\xC3\xA9";
-    CHECK (excerpt (letters) == letters.substr (0, 80) + "\xE2\x80\xA6 (200 bytes)");
+    CHECK (excerpt (letters) == letters.substr (0, 80) + "\xE2\x80\xA6 (202 bytes)");
 
     // In each place a value from outside is quoted.
     CHECK (isShort (*project::idProblem ("trk-" + huge, project::IdKind::track)));

@@ -1,4 +1,5 @@
 #include "core/project/StrictJson.h"
+#include "core/Quoting.h"
 
 #include "core/Suggestions.h"
 #include "core/Utf8.h"
@@ -32,12 +33,12 @@ std::string exampleObject (std::span<const KeySpec> keys)
 
 std::string singleQuoted (std::string_view text)
 {
-    return "'" + std::string (text) + "'";
+    return quotedInput (text);
 }
 
 std::string jsonQuoted (std::string_view text)
 {
-    return "\"" + std::string (text) + "\"";
+    return quotedInput (text, '"');
 }
 
 //==============================================================================
@@ -179,7 +180,7 @@ JsonRead readJson (std::string_view text, std::size_t maxValues)
 
     if (found.problem == JsonRead::Problem::numberOutOfRange)
         return { {}, found.problem, found.offset,
-                 "has a number too big to read here, " + std::string (found.number) + ": a number can be at most about 1.8e308" };
+                 "has a number too big to read here, " + excerpt (found.number) + ": a number can be at most about 1.8e308" };
 
     JsonRead read;
 
@@ -199,6 +200,13 @@ JsonRead readJson (std::string_view text, std::size_t maxValues)
 
         const auto* parseError = dynamic_cast<const nlohmann::json::parse_error*> (&e);
         const auto byte = parseError != nullptr ? parseError->byte : 0;
+
+        // nlohmann ends with what it last read, which can be a whole string: cut it short.
+        if (const auto at = detail.find ("last read: '"); at != std::string::npos && detail.ends_with ('\''))
+        {
+            const auto from = at + std::string_view ("last read: ").size();
+            detail = detail.substr (0, from) + quotedInput (std::string_view (detail).substr (from + 1, detail.size() - from - 2));
+        }
 
         read.value.reset();
         read.problem = JsonRead::Problem::syntax;

@@ -1,4 +1,5 @@
 #include "core/project/Rules.h"
+#include "core/Quoting.h"
 #include "core/Utf8.h"
 
 #include <algorithm>
@@ -14,14 +15,15 @@ namespace hocket::project
 {
 namespace
 {
+    // Values from outside, cut short when they're long (core/Quoting.h).
     std::string singleQuoted (std::string_view text)
     {
-        return "'" + std::string (text) + "'";
+        return quotedInput (text);
     }
 
     std::string doubleQuoted (std::string_view text)
     {
-        return "\"" + std::string (text) + "\"";
+        return quotedInput (text, '"');
     }
 
     // Unicode's control characters (C0, DEL and C1, where U+0085 is a line

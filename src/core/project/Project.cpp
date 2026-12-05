@@ -1,4 +1,5 @@
 #include "core/project/Project.h"
+#include "core/Quoting.h"
 #include "core/notes/NotesSyntax.h"
 
 #include <algorithm>
@@ -9,9 +10,10 @@ namespace hocket::project
 {
 namespace
 {
+    // A value from outside, cut short when it's long (core/Quoting.h).
     std::string singleQuoted (std::string_view text)
     {
-        return "'" + std::string (text) + "'";
+        return quotedInput (text);
     }
 }
 
