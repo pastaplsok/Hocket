@@ -143,8 +143,10 @@ TEST_CASE ("live: a revert during playback leaves a track it doesn't change play
 TEST_CASE ("live: a revert or replacement after a clip moved along the track leaves the track's unchanged clip alone (bug sweep 3, finding 3)")
 {
     // The bass's whole-bar C3 is at 2.1, with a short clip before it that's
-    // moved past it before play: the move put the clips out of start order
-    // in memory, and a replacement read from the files has them in order.
+    // moved past it before play. Before the fix, that move left the clips out
+    // of start order in memory while a replacement read from the files had
+    // them in order, so the replacement took C3's clip out and put it back.
+    // Now both keep start order, and C3's clip is left alone.
     for (const bool revert : { true, false })
     {
         CAPTURE (revert);
