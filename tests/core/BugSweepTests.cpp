@@ -269,7 +269,7 @@ TEST_CASE ("sweep 3, finding 2: commands sent as one whose changes cancel out ad
 //==============================================================================
 // Finding 4: the loop region past bar 999 after a time signature change.
 
-TEST_CASE ("sweep 3, finding 4: a time signature change keeps the loop region within the longest song, and says so" * doctest::should_fail())
+TEST_CASE ("sweep 3, finding 4: a time signature change keeps the loop region within the longest song, and says so")
 {
     // Bar 999 of 2/4 ends where 500.3 of 4/4 is.
     SUBCASE ("cut to end at bar 999's end")

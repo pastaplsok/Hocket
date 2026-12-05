@@ -256,6 +256,16 @@ namespace hocket::commands
         void applyForward (const Edits&);
         void applyInverse (const Edits&);
 
+        // After edits apply: fits the loop region to the song (below), tells
+        // the listeners, then the transport if the region changed.
+        void afterEdits (const std::vector<Change>&);
+
+        // A loop region past the longest song in the time signature now (SPEC
+        // §3.1) is cut to end there, or cleared if it starts there. Says what
+        // it did, for the result, or nothing.
+        std::string fitLoopRegionToSong();
+        std::string loopRegionRemark; // what the last edits' fitLoopRegionToSong() said
+
         // A new entry, whose state is `revision`, or a new revision if 0.
         void record (const Author& author, std::string description, Edits edits, Revision revision = 0);
         void closeTransactionPart();

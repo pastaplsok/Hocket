@@ -18,6 +18,12 @@ namespace
         return "\"" + std::string (text) + "\"";
     }
 
+    // ". " and the text, to follow another sentence; nothing for none.
+    std::string sentence (const std::string& text)
+    {
+        return text.empty() ? std::string() : ". " + text;
+    }
+
     template <typename... Types>
     struct Overloaded : Types...
     {
@@ -73,7 +79,7 @@ Result CommandBus::execute (const Command& command, const Author& author)
     const auto wasPlaying = playingBeforeChange();
     auto applied = applyCommand (std::move (planned.edits));
     const auto playback = playbackAfterChange (wasPlaying);
-    const auto remarks = (planned.remarks.empty() ? std::string() : ". " + planned.remarks) + (playback.empty() ? std::string() : ". " + playback);
+    const auto remarks = sentence (planned.remarks) + sentence (loopRegionRemark) + sentence (playback);
 
     // Undone entries assumed the project as it was; after a new edit they can't be redone.
     undone.clear();
@@ -207,6 +213,9 @@ Result CommandBus::executeAsOne (const std::vector<Command>& commands, const Aut
     const auto wasPlaying = playingBeforeChange();
     auto applied = applyCommand (std::move (all));
     undone.clear();
+
+    if (! loopRegionRemark.empty())
+        remarks.push_back (loopRegionRemark);
 
     if (auto playback = playbackAfterChange (wasPlaying); ! playback.empty())
         remarks.push_back (std::move (playback));
@@ -376,7 +385,7 @@ CommandBus::Edits CommandBus::applyCommand (std::vector<Edit> forward)
             applied.rewritten.insert (file);
     }
 
-    notify (changes);
+    afterEdits (changes);
     return applied;
 }
 
@@ -387,7 +396,7 @@ void CommandBus::applyForward (const Edits& entryEdits)
     for (const auto& edit : entryEdits.forward)
         edits::apply (currentProject, edit, changes);
 
-    notify (changes);
+    afterEdits (changes);
 }
 
 void CommandBus::applyInverse (const Edits& entryEdits)
@@ -397,7 +406,45 @@ void CommandBus::applyInverse (const Edits& entryEdits)
     for (auto i = entryEdits.inverse.size(); i-- > 0;)
         edits::apply (currentProject, entryEdits.inverse[i], changes);
 
+    afterEdits (changes);
+}
+
+void CommandBus::afterEdits (const std::vector<Change>& changes)
+{
+    // The loop region is fitted first, so listeners see the settings and the
+    // project agree; then the transport is told, as a transport command would.
+    loopRegionRemark = fitLoopRegionToSong();
     notify (changes);
+
+    if (! loopRegionRemark.empty() && transport != nullptr)
+        transport->loopChanged();
+}
+
+std::string CommandBus::fitLoopRegionToSong()
+{
+    auto& region = transportState.loopRegion;
+    const auto meter = currentProject.meter;
+    const auto songLimit = static_cast<notes::Ticks> (project::maxSongLengthInBars) * meter.ticksPerBar();
+
+    // A time signature with shorter bars (or the undo of one with longer
+    // bars) can leave a region set in the old ones past bar 999 (SPEC §3.1).
+    if (! region || region->end <= songLimit)
+        return {};
+
+    const auto was = *region;
+    const auto text = [meter] (notes::Ticks position) { return notes::formatPosition (position, meter); };
+    const auto limits = "past the end of bar " + std::to_string (project::maxSongLengthInBars) + " in " + meter.text()
+                      + ", and a song is at most that long";
+
+    if (songLimit - was.start >= notes::ticksPerSixteenth)
+    {
+        region->end = songLimit;
+        return "The loop region ran " + limits + ", so it now ends there: it's " + text (was.start) + " to " + text (songLimit) + ", was "
+             + text (was.start) + " to " + text (was.end);
+    }
+
+    region.reset();
+    return "The loop region, " + text (was.start) + " to " + text (was.end) + ", is " + limits + ", so it's cleared: play plays the whole song";
 }
 
 CommandBus::Revision CommandBus::revision() const
@@ -511,8 +558,7 @@ Result CommandBus::rollbackTransaction (const Author& author)
     if (finished.part > 1)
         message += "; its earlier parts were already in the history because other changes came in between, so undo those separately if needed";
 
-    if (const auto playback = playbackAfterChange (wasPlaying); ! playback.empty())
-        message += ". " + playback;
+    message += sentence (loopRegionRemark) + sentence (playbackAfterChange (wasPlaying));
 
     return { true, message };
 }
@@ -556,7 +602,7 @@ Result CommandBus::undo (const Author& author, UndoScope scope)
 
     const auto playback = playbackAfterChange (wasPlaying);
     const auto message = "undid #" + std::to_string (entry.info.id) + " " + doubleQuoted (entry.info.description) + " by " + displayName (entry.info.author)
-                       + (playback.empty() ? std::string() : ". " + playback);
+                       + sentence (loopRegionRemark) + sentence (playback);
     entry.undoneBy = author;
     undone.push_back (std::move (entry));
     return { true, message };
@@ -589,7 +635,7 @@ Result CommandBus::redo (const Author& author, UndoScope scope)
 
     const auto playback = playbackAfterChange (wasPlaying);
     const auto message = "redid #" + std::to_string (entry.info.id) + " " + doubleQuoted (entry.info.description) + " by " + displayName (entry.info.author)
-                       + (playback.empty() ? std::string() : ". " + playback);
+                       + sentence (loopRegionRemark) + sentence (playback);
     done.push_back (std::move (entry));
     return { true, message };
 }
