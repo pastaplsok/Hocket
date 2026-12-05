@@ -1,3 +1,4 @@
+#include "core/Utf8.h"
 #include "core/notes/NotesPatch.h"
 #include "core/notes/NotesSyntax.h"
 
@@ -118,6 +119,10 @@ namespace
 
     Lines readLines (std::string_view text, const std::string& which, const Clip& clip, Meter meter, const DrumMap* drumMap)
     {
+        // As at the start of a file (SPEC §5.4): text copied from one may have it.
+        if (text.starts_with (utf8::byteOrderMark))
+            text.remove_prefix (utf8::byteOrderMark.size());
+
         for (std::size_t start = 0; start <= text.size();)
         {
             const auto end = std::min (text.find ('\n', start), text.size());

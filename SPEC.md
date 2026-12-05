@@ -361,7 +361,7 @@ A drums track (`"type": "drums"`) has a **drum map** in `project.json` that maps
 - DAWproject import/export: planned for later, for moving songs between this and other DAWs.
 
 ### 5.4 Canonical form
-The writer always produces exactly this form. The parser accepts looser input: any spaces or tabs between fields, CRLF line endings, a UTF-8 BOM, lines in any order, and a chord split across several lines.
+The writer always produces exactly this form. The parser accepts looser input: any spaces or tabs between fields, CRLF line endings, a UTF-8 BOM at the start, lines in any order, and a chord split across several lines. It refuses text that isn't valid UTF-8, naming the line and column, since a file saved in another encoding (Windows' ANSI code page, say) would be read wrongly; a file saved as UTF-16 is told so once; and a BOM anywhere but the start (two files joined together leave one) is refused too, since it's invisible. Each says to save the file as UTF-8, or remove the BOM.
 
 - **File:** UTF-8, LF line endings, no BOM, no trailing whitespace, ends with one newline.
 - **Layout:** header comments, then `@length`, then a blank line, then the note lines, with a blank line between bars. Comments after the last note line come last.

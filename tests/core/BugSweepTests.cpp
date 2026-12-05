@@ -360,14 +360,14 @@ TEST_CASE ("sweep 3, finding 5: a clip file can't be named for a Windows device,
 //==============================================================================
 // Finding 6: a .notes file that isn't UTF-8.
 
-TEST_CASE ("sweep 3, finding 6: a .notes file that isn't valid UTF-8 is refused, saying where and how to fix it" * doctest::should_fail())
+TEST_CASE ("sweep 3, finding 6: a .notes file that isn't valid UTF-8 is refused, saying where and how to fix it")
 {
     // café, as Windows' ANSI code page writes it.
     const auto parsed = notes::parse ("@length 1bar\n# caf\xE9\n\n1.1 C2 1/4 v100\n");
     REQUIRE_FALSE (parsed.clip);
     REQUIRE (parsed.errors.size() == 1);
     CHECK (parsed.errors[0].line == 2);
-    CHECK (parsed.errors[0].column == 5);
+    CHECK (parsed.errors[0].column == 6);
     CHECK (hasText (parsed.errors[0].message, "UTF-8"));
     CHECK (hasText (parsed.errors[0].message, "save"));
 
@@ -388,7 +388,7 @@ TEST_CASE ("sweep 3, finding 6: a .notes file that isn't valid UTF-8 is refused,
     CHECK (hasText (written.message, "clips/a.notes:3:"));
 }
 
-TEST_CASE ("sweep 3, finding 6: a UTF-8 byte order mark is taken at the start of a file, and refused anywhere else" * doctest::should_fail())
+TEST_CASE ("sweep 3, finding 6: a UTF-8 byte order mark is taken at the start of a file, and refused anywhere else")
 {
     // At the start, as an editor may save it: skipped (SPEC §5.4).
     const auto atStart = notes::parse ("\xEF\xBB\xBF@length 1bar\n\n1.1 C2 1/4 v100\n");

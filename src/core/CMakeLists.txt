@@ -5,6 +5,8 @@ add_library(hocket_core STATIC
     Paths.h
     Suggestions.cpp
     Suggestions.h
+    Utf8.cpp
+    Utf8.h
     commands/Changes.h
     commands/ClipCommands.cpp
     commands/CommandBus.cpp
