@@ -174,7 +174,7 @@ TEST_CASE ("area 4 #5: names the bridge passes on are one line, and never 'you' 
 //==============================================================================
 // Finding 6: "check with history" where history doesn't say.
 
-TEST_CASE ("area 4 #6: a call Hocket doesn't answer in time says what to check for that tool" * doctest::should_fail())
+TEST_CASE ("area 4 #6: a call Hocket doesn't answer in time says what to check for that tool")
 {
     Fixture fixture;
     testing::FakeHocket hocket (fixture.tokenFile, testPort, demoProject());

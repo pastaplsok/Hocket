@@ -99,6 +99,7 @@ namespace hocket::api
 
         std::vector<Named> named;
         nlohmann::json handlingId; // the ID of the request being handled, once read: for an internal error's reply
+        std::string handlingTool;  // and the tool it calls, once read: for what to check after one
 
         Reply handleRequest (int connectionId, std::string_view message);
         Reply internalError (int connectionId, std::string_view message, const std::string& what);

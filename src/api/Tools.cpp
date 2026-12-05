@@ -1781,6 +1781,23 @@ bool isReadOnlyTool (std::string_view name)
     return tool != nullptr && tool->readOnly;
 }
 
+std::string howToCheck (std::string_view name)
+{
+    if (isReadOnlyTool (name))
+        return {};
+
+    if (name == "save")
+        return "check with get_project_overview, which says whether anything is unsaved, before trying again";
+
+    if (name == "transport")
+        return "check with get_project_overview, which shows the transport, before trying again";
+
+    if (name == "begin_transaction" || name == "commit" || name == "rollback")
+        return "check with get_project_overview, which shows any open transaction and the latest history entry, before trying again";
+
+    return "check with history before trying again";
+}
+
 std::string durationText (std::chrono::seconds duration)
 {
     const auto seconds = duration.count();

@@ -260,9 +260,14 @@ Reply Handler::internalError (int connectionId, std::string_view, const std::str
     {
     }
 
-    return { errorReply (id, internalErrorCode, "Hocket hit an internal error while handling this request (" + what
-                                                    + "), so it may or may not have been carried out; check history before trying again"),
-             ! helloDone };
+    // What to look at depends on the tool (SPEC §6.3): one that only reads changed nothing.
+    const auto check = handlingTool.empty() ? std::string ("check with history before trying again") : howToCheck (handlingTool);
+    const auto text = check.empty() ? "Hocket hit an internal error while handling this request (" + what + "). " + handlingTool
+                                          + " only reads, so nothing changed: try again"
+                                    : "Hocket hit an internal error while handling this request (" + what
+                                          + "), so it may or may not have been carried out; " + check;
+
+    return { errorReply (id, internalErrorCode, text), ! helloDone };
 }
 
 Reply Handler::handleRequest (int connectionId, std::string_view message)
@@ -275,6 +280,7 @@ Reply Handler::handleRequest (int connectionId, std::string_view message)
 
     const auto helloDone = connection->second.has_value();
     handlingId = nullptr;
+    handlingTool.clear();
 
     // Before hello, any mistake closes the connection.
     const auto fail = [this, helloDone] (const Json& id, int code, const std::string& text)
@@ -326,6 +332,10 @@ Reply Handler::handleRequest (int connectionId, std::string_view message)
 
     const auto method = request.at ("method").get<std::string>();
     const Json& params = request.contains ("params") ? request.at ("params") : emptyObject();
+
+    // The tool it calls, as soon as it's known, for what to check after an internal error.
+    if (method == "tools/call" && params.is_object() && params.contains ("name") && params.at ("name").is_string())
+        handlingTool = params.at ("name").get<std::string>();
 
     if (! helloDone)
     {

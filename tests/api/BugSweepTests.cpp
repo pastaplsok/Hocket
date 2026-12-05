@@ -392,7 +392,7 @@ TEST_CASE ("area 4 #5: the overview tells the model how the history shows it")
 //==============================================================================
 // Finding 6: "check with history" where history doesn't say.
 
-TEST_CASE ("area 4 #6: an internal error says what to check for the tool it was handling" * doctest::should_fail())
+TEST_CASE ("area 4 #6: an internal error says what to check for the tool it was handling")
 {
     commands::CommandBus bus { demoProject() };
     testing::FakeStorage storage;

@@ -256,8 +256,9 @@ std::string Bridge::callTool (const Json& id, const Json& params)
         call["arguments"] = params.at ("arguments");
 
     const auto response = api.request ("tools/call", call, options.replyTimeout);
-    const auto changes = api::isReadOnlyTool (name) ? std::string()
-                                                    : " It may or may not have carried out the call, so check with history before trying again.";
+    // What to look at depends on the tool (SPEC §6.3).
+    const auto check = api::howToCheck (name);
+    const auto changes = check.empty() ? std::string() : " It may or may not have carried out the call, so " + check + ".";
 
     if (response.status == api::Client::Status::closed)
     {

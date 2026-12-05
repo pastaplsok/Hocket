@@ -36,6 +36,13 @@ namespace hocket::api
     // Whether the tool only reads the project.
     bool isReadOnlyTool (std::string_view name);
 
+    // After a call whose outcome isn't known (no answer in time, or Hocket hit
+    // an internal error), what to look at before trying again (SPEC §6.3):
+    // history for a change, the overview for save, transport and transactions,
+    // which history doesn't show. "check with history before trying again".
+    // Empty for a tool that only reads.
+    std::string howToCheck (std::string_view name);
+
     // "10 minutes", "1 minute", "90 seconds"
     std::string durationText (std::chrono::seconds duration);
 }

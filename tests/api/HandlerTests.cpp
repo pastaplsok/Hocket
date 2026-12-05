@@ -961,8 +961,7 @@ TEST_CASE ("an internal error is answered as one, and the connection carries on"
     CHECK (response.at ("id") == 2);
     CHECK (response.at ("error").at ("code") == -32603);
     CHECK (response.at ("error").at ("message")
-           == "Hocket hit an internal error while handling this request (the clock broke), so it may or may not have been "
-              "carried out; check history before trying again");
+           == "Hocket hit an internal error while handling this request (the clock broke). history only reads, so nothing changed: try again");
     CHECK_FALSE (connection.closed);
     CHECK (contains (logLines.back(), "internal error: the clock broke"));
 
