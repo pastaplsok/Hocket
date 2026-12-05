@@ -19,6 +19,8 @@
 #include "api/Protocol.h"
 #include "core/commands/CommandBus.h"
 
+#include <nlohmann/json.hpp>
+
 #include <chrono>
 #include <functional>
 #include <map>
@@ -59,6 +61,11 @@ namespace hocket::api
         // Never throws: anything thrown while handling the message is answered
         // as a JSON-RPC internal error (-32603), and logged.
         Reply handleMessage (int connectionId, std::string_view message);
+
+        // A message over maxMessageBytes (Protocol.h), which the server doesn't
+        // pass on whole: its size, and its start, for its ID. It's refused.
+        Reply handleOversized (int connectionId, std::size_t bytes, std::string_view start);
+
         void connectionClosed (int connectionId);
 
         // Commits the open transaction as "(interrupted)" if its owner is an API
@@ -79,6 +86,7 @@ namespace hocket::api
         std::string fingerprint = buildFingerprint();
         std::map<int, std::optional<commands::Author>> connections; // nullopt until hello
         std::vector<Client> clients;
+        nlohmann::json handlingId; // the ID of the request being handled, once read: for an internal error's reply
 
         Reply handleRequest (int connectionId, std::string_view message);
         Reply internalError (int connectionId, std::string_view message, const std::string& what);

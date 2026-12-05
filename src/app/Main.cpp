@@ -363,16 +363,17 @@ namespace
 
     // Runs on the message thread while --play plays: stops the message loop on
     // Ctrl+C, says when playback stops by itself, closes API transactions left
-    // idle, keeps the recovery copy up to date, saves when S is pressed, and,
-    // with --watch, sends each project file saved outside Hocket to the bus.
+    // idle and connections that never said hello, keeps the recovery copy up
+    // to date, saves when S is pressed, and, with --watch, sends each project
+    // file saved outside Hocket to the bus.
     class PlayLoop final : private juce::Timer
     {
     public:
         PlayLoop (hocket::commands::CommandBus& commandBus, const hocket::engine::EditSync& editSync,
-                  const hocket::engine::PlaybackDevice& playbackDevice, hocket::api::Handler& apiHandler,
+                  const hocket::engine::PlaybackDevice& playbackDevice, hocket::api::Handler& apiHandler, hocket::api::Server& apiServer,
                   hocket::storage::ProjectFolder& projectFolder, hocket::storage::RecoveryKeeper& recoveryKeeper, bool watch,
                   hocket::commands::Author localUser)
-            : sync (editSync), device (playbackDevice), api (apiHandler), recovery (recoveryKeeper), saveKeys (commandBus, localUser),
+            : sync (editSync), device (playbackDevice), api (apiHandler), server (apiServer), recovery (recoveryKeeper), saveKeys (commandBus, localUser),
               deviceWhilePlaying (playbackDevice.description())
         {
             if (watch)
@@ -387,6 +388,7 @@ namespace
         const hocket::engine::EditSync& sync;
         const hocket::engine::PlaybackDevice& device;
         hocket::api::Handler& api;
+        hocket::api::Server& server;
         hocket::storage::RecoveryKeeper& recovery;
         hocket::storage::SaveKeys saveKeys;
         std::optional<hocket::storage::WatchedFolder> watched;
@@ -409,6 +411,7 @@ namespace
                 reportStopByItself();
                 reportStall();
                 api.checkIdle();
+                server.closeSilentConnections();
                 pollWatcher();
 
                 for (const auto key : hocket::typedKeys())
@@ -772,7 +775,7 @@ namespace
                   << hocket::storage::SaveKeys::hint << "; Ctrl+C to stop." << std::endl;
 
         {
-            PlayLoop loop (bus, sync, playbackDevice, api, *projectFolder, recoveryKeeper, options.watch, localUser);
+            PlayLoop loop (bus, sync, playbackDevice, api, server, *projectFolder, recoveryKeeper, options.watch, localUser);
             juce::MessageManager::getInstance()->runDispatchLoop();
         }
 

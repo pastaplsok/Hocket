@@ -134,17 +134,27 @@ namespace
 //==============================================================================
 // Finding 1: one message, before hello and with no token, crashed Hocket.
 
-TEST_CASE ("area 4 #1: a deeply nested message before hello is refused, and the connection closed" * doctest::skip())
+TEST_CASE ("area 4 #1: a deeply nested message before hello is refused, and the connection closed")
 {
     // 20,000 deep overflowed the message thread's stack, in the throwaway test.
+    // That's too long to be a hello, so it isn't read at all.
     Fixture fixture;
-    auto connection = fixture.connect();
-    const auto reply = connection.send (R"({"jsonrpc":"2.0","id":1,"method":"hello","params":)" + nested (100000) + "}");
-    CHECK (connection.closed);
-    CHECK (Json::parse (reply.text).at ("error").at ("code") == -32700);
+    auto deep = fixture.connect();
+    const auto reply = deep.send (R"({"jsonrpc":"2.0","id":1,"method":"hello","params":)" + nested (100000) + "}");
+    CHECK (deep.closed);
+    CHECK (Json::parse (reply.text).at ("id") == 1);
+    CHECK (Json::parse (reply.text).at ("error").at ("code") == -32600);
+
+    // Short enough, but nested too deep to read.
+    auto short_ = fixture.connect();
+    const auto shortReply = short_.send (R"({"jsonrpc":"2.0","id":2,"method":"hello","params":)" + nested (2000) + "}");
+    CHECK (short_.closed);
+    CHECK (Json::parse (shortReply.text).at ("id") == 2);
+    CHECK (Json::parse (shortReply.text).at ("error").at ("code") == -32600);
+    CHECK (contains (Json::parse (shortReply.text).at ("error").at ("message").get<std::string>(), "nested more than 64 deep"));
 }
 
-TEST_CASE ("area 4 #1: a deeply nested message after hello is answered with an error" * doctest::skip())
+TEST_CASE ("area 4 #1: a deeply nested message after hello is answered with an error")
 {
     Fixture fixture;
     auto connection = fixture.connectAs ("Claude", "session-1");
@@ -157,12 +167,12 @@ TEST_CASE ("area 4 #1: a deeply nested message after hello is answered with an e
     CHECK_FALSE (connection.closed);
 }
 
-TEST_CASE ("area 4 #1: before hello, a message longer than a hello can be is refused unread" * doctest::should_fail())
+TEST_CASE ("area 4 #1: before hello, a message longer than a hello can be is refused unread")
 {
     Fixture fixture;
     auto connection = fixture.connect();
     auto hello = Json { { "jsonrpc", "2.0" }, { "id", 1 }, { "method", "hello" }, { "params", helloParams ("Claude", "session-1") } }.dump();
-    hello.insert (1, api::maxHelloBytes, ' '); // valid JSON, but no hello needs to be this long
+    hello.insert (hello.size() - 1, api::maxHelloBytes, ' '); // valid JSON, but no hello needs to be this long
 
     const auto reply = connection.send (hello);
     CHECK (connection.closed);
@@ -258,7 +268,7 @@ namespace
     };
 }
 
-TEST_CASE ("area 4 #1: a connection that sends nothing is closed after the hello timeout" * doctest::should_fail())
+TEST_CASE ("area 4 #1: a connection that sends nothing is closed after the hello timeout")
 {
     MessageThread messageThread;
     commands::CommandBus bus { demoProject() };
@@ -281,7 +291,7 @@ TEST_CASE ("area 4 #1: a connection that sends nothing is closed after the hello
 //==============================================================================
 // Finding 2: limits everywhere JSON comes in.
 
-TEST_CASE ("area 4 #2: after hello, a message over maxMessageBytes is answered with an error, and nothing runs" * doctest::should_fail())
+TEST_CASE ("area 4 #2: after hello, a message over maxMessageBytes is answered with an error, and nothing runs")
 {
     Fixture fixture;
     auto connection = fixture.connectAs ("Claude", "session-1");
@@ -300,7 +310,7 @@ TEST_CASE ("area 4 #2: after hello, a message over maxMessageBytes is answered w
 //==============================================================================
 // Finding 3: a number out of range was an internal error.
 
-TEST_CASE ("area 4 #3: a number out of range is an argument error, and nothing runs" * doctest::should_fail())
+TEST_CASE ("area 4 #3: a number out of range is an argument error, and nothing runs")
 {
     Fixture fixture;
     auto connection = fixture.connectAs ("Claude", "session-1");

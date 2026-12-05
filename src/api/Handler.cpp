@@ -1,5 +1,6 @@
 #include "api/Handler.h"
 #include "api/Tools.h"
+#include "core/project/StrictJson.h"
 
 #include <nlohmann/json.hpp>
 
@@ -49,6 +50,42 @@ namespace
     std::string firstLine (std::string_view text)
     {
         return std::string (text.substr (0, text.find ('\n')));
+    }
+
+    // Values are read by reference, never copied: nlohmann copies by recursion.
+    const Json& emptyObject()
+    {
+        static const Json empty = Json::object();
+        return empty;
+    }
+
+    // The ID of a request that can't be read whole, if one can be found, for its error reply.
+    Json idIn (std::string_view message)
+    {
+        if (const auto text = project::memberText (message, "id"); text && text->size() <= 256)
+            if (auto read = project::readJson (*text); read.value && (read.value->is_string() || read.value->is_number_integer()))
+                return std::move (*read.value);
+
+        return nullptr;
+    }
+
+    // "16 MiB (16777216 bytes)"
+    std::string bytesText (std::size_t bytes)
+    {
+        return bytes % (1024 * 1024) == 0 ? std::to_string (bytes / (1024 * 1024)) + " MiB (" + std::to_string (bytes) + " bytes)"
+                                          : std::to_string (bytes) + " bytes";
+    }
+
+    std::string tooBigText (std::size_t bytes)
+    {
+        return "the message is " + std::to_string (bytes) + " bytes, but Hocket takes at most " + bytesText (maxMessageBytes)
+             + " in one, so nothing was carried out; a write_clip of 999 bars with four notes on every sixteenth is under 2 MB";
+    }
+
+    std::string helloTooBigText (std::size_t bytes)
+    {
+        return "the first message must be hello, which is at most " + std::to_string (maxHelloBytes) + " bytes; this one is " + std::to_string (bytes)
+             + " bytes, so it wasn't read";
     }
 
     // Compares every byte, so the time it takes doesn't tell how much of a guess was right.
@@ -188,13 +225,26 @@ Reply Handler::handleMessage (int connectionId, std::string_view message)
     }
 }
 
-Reply Handler::internalError (int connectionId, std::string_view message, const std::string& what)
+Reply Handler::handleOversized (int connectionId, std::size_t bytes, std::string_view start)
 {
-    // The request's ID, if it has a usable one.
-    const auto request = Json::parse (message, nullptr, false);
-    const auto id = request.is_object() && request.contains ("id") && (request.at ("id").is_string() || request.at ("id").is_number_integer())
-                      ? request.at ("id")
-                      : Json();
+    const auto connection = connections.find (connectionId);
+
+    if (connection == connections.end())
+        return {};
+
+    if (! connection->second)
+    {
+        log ("refused a connection: " + helloTooBigText (bytes));
+        return { errorReply (idIn (start.substr (0, maxHelloBytes)), invalidRequest, helloTooBigText (bytes)), true };
+    }
+
+    return { errorReply (idIn (start), invalidRequest, tooBigText (bytes)) };
+}
+
+Reply Handler::internalError (int connectionId, std::string_view, const std::string& what)
+{
+    // The request's ID, if it got as far as reading one.
+    const auto id = handlingId;
 
     // Before hello, the connection's state is unclear, so it's closed and the client starts again.
     const auto connection = connections.find (connectionId);
@@ -222,6 +272,7 @@ Reply Handler::handleRequest (int connectionId, std::string_view message)
         return {};
 
     const auto helloDone = connection->second.has_value();
+    handlingId = nullptr;
 
     // Before hello, any mistake closes the connection.
     const auto fail = [this, helloDone] (const Json& id, int code, const std::string& text)
@@ -232,16 +283,27 @@ Reply Handler::handleRequest (int connectionId, std::string_view message)
         return Reply { errorReply (id, code, text), ! helloDone };
     };
 
-    Json request;
+    // Before hello, only something the size of a hello is read at all (SPEC §6.3).
+    if (! helloDone && message.size() > maxHelloBytes)
+        return fail (idIn (message.substr (0, maxHelloBytes)), invalidRequest, helloTooBigText (message.size()));
 
-    try
+    if (message.size() > maxMessageBytes)
+        return fail (idIn (message), invalidRequest, tooBigText (message.size()));
+
+    // With Hocket's limits (SPEC §4.1), so nothing read can be too deep to copy.
+    auto read = project::readJson (message);
+
+    if (! read.value)
     {
-        request = Json::parse (message);
+        const auto code = read.problem == project::JsonRead::Problem::syntax           ? parseError
+                        : read.problem == project::JsonRead::Problem::numberOutOfRange ? invalidParams
+                                                                                         : invalidRequest;
+        const auto where = read.problem == project::JsonRead::Problem::syntax ? std::string() : " (at byte " + std::to_string (read.offset) + ")";
+
+        return fail (idIn (message), code, "the message " + read.detail + where + (helloDone ? ", so nothing was carried out" : ""));
     }
-    catch (const Json::parse_error& error)
-    {
-        return fail (nullptr, parseError, std::string ("the message isn't valid JSON: ") + error.what());
-    }
+
+    const Json& request = *read.value;
 
     if (request.is_array())
         return fail (nullptr, invalidRequest, "batches aren't supported; send one request per message");
@@ -255,11 +317,13 @@ Reply Handler::handleRequest (int connectionId, std::string_view message)
     if (! (id.is_string() || id.is_number_integer() || id.is_null()))
         return fail (nullptr, invalidRequest, "a request's \"id\" must be a string or a whole number");
 
+    handlingId = id;
+
     if (! request.contains ("method") || ! request.at ("method").is_string())
         return fail (id, invalidRequest, "a request needs \"method\": hello, tools/list or tools/call");
 
     const auto method = request.at ("method").get<std::string>();
-    const auto params = request.contains ("params") ? request.at ("params") : Json::object();
+    const Json& params = request.contains ("params") ? request.at ("params") : emptyObject();
 
     if (! helloDone)
     {
@@ -314,7 +378,7 @@ Reply Handler::handleRequest (int connectionId, std::string_view message)
         return fail (id, invalidParams, R"(tools/call's params are {"name": "<tool>", "arguments": {...}})");
 
     const auto name = params.at ("name").get<std::string>();
-    const auto arguments = params.contains ("arguments") && ! params.at ("arguments").is_null() ? params.at ("arguments") : Json::object();
+    const Json& arguments = params.contains ("arguments") && ! params.at ("arguments").is_null() ? params.at ("arguments") : emptyObject();
     auto result = callTool (bus, author, name, arguments);
 
     if (! result)

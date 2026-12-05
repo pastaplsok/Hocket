@@ -42,13 +42,21 @@ namespace
 // it through a weak_ptr, so any still queued when the server goes do nothing.
 struct Server::Connections
 {
+    struct Socket
+    {
+        std::weak_ptr<ix::WebSocket> socket;
+        std::chrono::steady_clock::time_point opened;
+        std::shared_ptr<std::atomic<bool>> spoke; // set on IXWebSocket's thread as a message arrives
+        bool closing = false;
+    };
+
     Handler& handler;
     std::function<void (const std::string&)> log;
-    std::map<int, std::weak_ptr<ix::WebSocket>> sockets;
+    std::map<int, Socket> sockets;
 
-    void opened (int id, std::weak_ptr<ix::WebSocket> socket)
+    void opened (int id, std::weak_ptr<ix::WebSocket> socket, std::shared_ptr<std::atomic<bool>> spoke)
     {
-        sockets.emplace (id, std::move (socket));
+        sockets.emplace (id, Socket { std::move (socket), std::chrono::steady_clock::now(), std::move (spoke) });
         handler.connectionOpened (id);
     }
 
@@ -56,16 +64,27 @@ struct Server::Connections
     // program. The handler answers its own; anything else closes the connection.
     void received (int id, const std::string& text)
     {
+        answer (id, [this, id, &text] { return handler.handleMessage (id, text); });
+    }
+
+    // One over maxMessageBytes, which isn't passed on whole.
+    void receivedOversized (int id, std::size_t bytes, const std::string& start)
+    {
+        answer (id, [this, id, bytes, &start] { return handler.handleOversized (id, bytes, start); });
+    }
+
+    void answer (int id, const std::function<Reply()>& handle)
+    {
         const auto connection = sockets.find (id);
 
         if (connection == sockets.end())
             return;
 
-        const auto socket = connection->second.lock();
+        const auto socket = connection->second.socket.lock();
 
         try
         {
-            const auto reply = handler.handleMessage (id, text);
+            const auto reply = handle();
 
             if (socket != nullptr)
             {
@@ -79,6 +98,32 @@ struct Server::Connections
         catch (...)
         {
             internalError ("answering a message", socket);
+        }
+    }
+
+    // Those that have sent nothing in `timeout` since they opened (SPEC §6.3).
+    void closeSilent (std::chrono::milliseconds timeout)
+    {
+        const auto now = std::chrono::steady_clock::now();
+
+        for (auto& [id, connection] : sockets)
+        {
+            if (connection.closing || connection.spoke->load() || now - connection.opened < timeout)
+                continue;
+
+            connection.closing = true;
+
+            try
+            {
+                if (const auto socket = connection.socket.lock())
+                    socket->close (refusedCloseCode, "nothing was sent: hello must come first, within seconds of connecting");
+
+                write ("closed a connection that sent nothing in " + std::to_string (timeout.count()) + " ms; hello must come first");
+            }
+            catch (...)
+            {
+                internalError ("closing a silent connection", nullptr);
+            }
         }
     }
 
@@ -137,9 +182,10 @@ Server::~Server()
         ix::uninitNetSystem();
 }
 
-// Not yet: bug sweep area 4, finding 1.
 void Server::closeSilentConnections()
 {
+    if (connections != nullptr)
+        connections->closeSilent (options.helloTimeout);
 }
 
 std::string Server::start()
@@ -178,11 +224,12 @@ std::string Server::start()
         {
             const auto id = nextId->fetch_add (1);
             const auto webSocket = socket.lock();
+            const auto spoke = std::make_shared<std::atomic<bool>> (false);
 
             if (webSocket == nullptr)
                 return;
 
-            webSocket->setOnMessageCallback ([weakConnections, send, socket, id] (const ix::WebSocketMessagePtr& message)
+            webSocket->setOnMessageCallback ([weakConnections, send, socket, id, spoke] (const ix::WebSocketMessagePtr& message)
             {
                 switch (message->type)
                 {
@@ -204,15 +251,28 @@ std::string Server::start()
                             return;
                         }
 
-                        send ([weakConnections, socket, id]
+                        send ([weakConnections, socket, id, spoke]
                         {
                             if (const auto shared = weakConnections.lock())
-                                shared->opened (id, socket);
+                                shared->opened (id, socket, spoke);
                         });
                         break;
                     }
 
                     case ix::WebSocketMessageType::Message:
+                        spoke->store (true);
+
+                        // Too big to take: only its size and its start, for its ID, go to the message thread.
+                        if (message->str.size() > maxMessageBytes)
+                        {
+                            send ([weakConnections, id, bytes = message->str.size(), start = message->str.substr (0, 4096)]
+                            {
+                                if (const auto shared = weakConnections.lock())
+                                    shared->receivedOversized (id, bytes, start);
+                            });
+                            break;
+                        }
+
                         send ([weakConnections, id, text = message->str]
                         {
                             if (const auto shared = weakConnections.lock())
