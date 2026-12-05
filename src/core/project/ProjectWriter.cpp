@@ -74,10 +74,7 @@ namespace
         for (const auto& clip : track.clips)
             clips.push_back (&clip);
 
-        std::ranges::stable_sort (clips, [] (const Clip* a, const Clip* b)
-        {
-            return std::tie (a->start, a->id) < std::tie (b->start, b->id);
-        });
+        std::ranges::stable_sort (clips, [] (const Clip* a, const Clip* b) { return startsBefore (*a, *b); });
 
         auto& clipValues = value["clips"] = Json::array();
 

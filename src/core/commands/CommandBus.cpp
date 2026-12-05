@@ -18,6 +18,23 @@ namespace
         return "\"" + std::string (text) + "\"";
     }
 
+    // ". " and the text, to follow another sentence; nothing for none.
+    std::string sentence (const std::string& text)
+    {
+        return text.empty() ? std::string() : ". " + text;
+    }
+
+    // Each as a sentence, to follow another.
+    std::string sentences (const std::vector<std::string>& texts)
+    {
+        std::string text;
+
+        for (const auto& each : texts)
+            text += sentence (each);
+
+        return text;
+    }
+
     template <typename... Types>
     struct Overloaded : Types...
     {
@@ -47,7 +64,8 @@ void CommandBus::Edits::append (Edits&& more)
     rewritten.merge (more.rewritten);
 }
 
-CommandBus::CommandBus (project::Project project) : currentProject (std::move (project))
+// As a save and reload would leave it, as it stays after every command (CLAUDE.md).
+CommandBus::CommandBus (project::Project project) : currentProject (project::canonical (project))
 {
 }
 
@@ -72,7 +90,7 @@ Result CommandBus::execute (const Command& command, const Author& author)
     const auto wasPlaying = playingBeforeChange();
     auto applied = applyCommand (std::move (planned.edits));
     const auto playback = playbackAfterChange (wasPlaying);
-    const auto remarks = (planned.remarks.empty() ? std::string() : ". " + planned.remarks) + (playback.empty() ? std::string() : ". " + playback);
+    const auto remarks = sentences (planned.remarks) + sentence (loopRegionRemark) + sentence (playback);
 
     // Undone entries assumed the project as it was; after a new edit they can't be redone.
     undone.clear();
@@ -177,8 +195,10 @@ Result CommandBus::executeAsOne (const std::vector<Command>& commands, const Aut
         all.insert (all.end(), std::make_move_iterator (planned.edits.begin()), std::make_move_iterator (planned.edits.end()));
         descriptions.push_back (std::move (planned.description));
 
-        if (! planned.remarks.empty())
-            remarks.push_back (std::move (planned.remarks));
+        // Each once: commands sent together can say the same thing.
+        for (auto& remark : planned.remarks)
+            if (std::ranges::find (remarks, remark) == remarks.end())
+                remarks.push_back (std::move (remark));
     }
 
     const auto join = [] (const std::vector<std::string>& parts, std::string_view separator)
@@ -194,12 +214,21 @@ Result CommandBus::executeAsOne (const std::vector<Command>& commands, const Aut
     if (all.empty())
         return { true, join (unchanged, "; ") };
 
+    // Changes that cancel out, like a kit's new names and a drum map that
+    // takes them away again, change nothing: no entry, nothing unsaved
+    // (SPEC §3.1). Both projects are canonical, so equal means the same as written.
+    if (scratch == currentProject)
+        return { true, join (descriptions, "; ") + ". Together these change nothing, so nothing changed and no history entry was added" };
+
     if (transaction && transaction->author != author)
         closeTransactionPart();
 
     const auto wasPlaying = playingBeforeChange();
     auto applied = applyCommand (std::move (all));
     undone.clear();
+
+    if (! loopRegionRemark.empty())
+        remarks.push_back (loopRegionRemark);
 
     if (auto playback = playbackAfterChange (wasPlaying); ! playback.empty())
         remarks.push_back (std::move (playback));
@@ -369,7 +398,7 @@ CommandBus::Edits CommandBus::applyCommand (std::vector<Edit> forward)
             applied.rewritten.insert (file);
     }
 
-    notify (changes);
+    afterEdits (changes);
     return applied;
 }
 
@@ -380,7 +409,7 @@ void CommandBus::applyForward (const Edits& entryEdits)
     for (const auto& edit : entryEdits.forward)
         edits::apply (currentProject, edit, changes);
 
-    notify (changes);
+    afterEdits (changes);
 }
 
 void CommandBus::applyInverse (const Edits& entryEdits)
@@ -390,7 +419,49 @@ void CommandBus::applyInverse (const Edits& entryEdits)
     for (auto i = entryEdits.inverse.size(); i-- > 0;)
         edits::apply (currentProject, entryEdits.inverse[i], changes);
 
+    afterEdits (changes);
+}
+
+void CommandBus::afterEdits (const std::vector<Change>& changes)
+{
+    // The loop region is fitted first, so listeners see the settings and the
+    // project agree; then the transport is told, as a transport command would.
+    loopRegionRemark = fitLoopRegionToSong();
     notify (changes);
+
+    if (! loopRegionRemark.empty() && transport != nullptr)
+        transport->loopChanged();
+}
+
+std::string CommandBus::fitLoopRegionToSong()
+{
+    auto& region = transportState.loopRegion;
+    const auto meter = currentProject.meter;
+    const auto songLimit = static_cast<notes::Ticks> (project::maxSongLengthInBars) * meter.ticksPerBar();
+
+    // A time signature with shorter bars (or the undo of one with longer
+    // bars) can leave a region set in the old ones past bar 999 (SPEC §3.1).
+    if (! region || region->end <= songLimit)
+        return {};
+
+    // Said as it was set, in the bars of the time signature it was set in.
+    const auto was = *region;
+    const auto setIn = transportState.loopRegionMeter;
+    const auto asSet = notes::formatPosition (was.start, setIn) + " to " + notes::formatPosition (was.end, setIn) + " in " + setIn.text();
+    const auto limits = "past the end of bar " + std::to_string (project::maxSongLengthInBars) + " in " + meter.text()
+                      + ", and a song is at most that long";
+
+    if (songLimit - was.start >= notes::ticksPerSixteenth)
+    {
+        region->end = songLimit;
+        transportState.loopRegionMeter = meter;
+        return "The loop region ran " + limits + ", so it now ends there: it's " + notes::formatPosition (was.start, meter) + " to "
+             + notes::formatPosition (songLimit, meter) + " in " + meter.text() + ", was " + asSet;
+    }
+
+    region.reset();
+    transportState.loopRegionMeter = {};
+    return "The loop region, " + asSet + ", is " + limits + ", so it's cleared: play plays the whole song";
 }
 
 CommandBus::Revision CommandBus::revision() const
@@ -413,10 +484,31 @@ void CommandBus::closeTransactionPart()
     if (! transaction || transaction->edits.empty())
         return;
 
+    // Edits that cancel out make no entry (SPEC §3.1). The project is as it
+    // was before them, so its revision is the one before them too.
+    if (cancelOut (transaction->edits))
+    {
+        transaction->edits = {};
+        transaction->revision = 0;
+        return;
+    }
+
     // The project doesn't change, so the entry keeps the part's revision.
     record (transaction->author, transaction->name + " (part " + std::to_string (transaction->part) + ")", std::exchange (transaction->edits, {}),
             std::exchange (transaction->revision, 0));
     ++transaction->part;
+}
+
+bool CommandBus::cancelOut (const Edits& entryEdits) const
+{
+    auto before = currentProject;
+    std::vector<Change> ignored;
+
+    for (auto i = entryEdits.inverse.size(); i-- > 0;)
+        edits::apply (before, entryEdits.inverse[i], ignored);
+
+    // Both are canonical, so equal means the same as written.
+    return before == currentProject;
 }
 
 //==============================================================================
@@ -459,6 +551,11 @@ Result CommandBus::commitTransaction (const Author& author)
         return { true, finished.part == 1 ? "committed " + doubleQuoted (finished.name) + " with no changes; nothing was added to the history"
                                           : "committed " + doubleQuoted (finished.name) + "; its earlier parts are already in the history" };
 
+    // Its changes leave the project as it was: no entry (SPEC §3.1).
+    if (cancelOut (finished.edits))
+        return { true, "committed " + doubleQuoted (finished.name) + (finished.part == 1 ? ": its" : ": the changes since its earlier parts, which are in the history,")
+                           + " cancel out, so nothing changed and no history entry was added" };
+
     const auto name = finished.part == 1 ? finished.name : finished.name + " (part " + std::to_string (finished.part) + ")";
     const auto id = nextEntryId;
     record (finished.author, name, std::move (finished.edits), finished.revision);
@@ -478,6 +575,11 @@ Result CommandBus::interruptTransaction (const Author& author)
     if (finished.edits.empty())
         return { true, closed + (finished.part == 1 ? " with no edits, so nothing was added to the history"
                                                     : "; its earlier parts are already in the history, and the last part had no edits") };
+
+    if (cancelOut (finished.edits))
+        return { true, closed + (finished.part == 1 ? "; its changes cancel out, so nothing changed and nothing was added to the history"
+                                                    : "; its earlier parts are already in the history, and the last part's changes cancel out, "
+                                                      "so nothing changed since them") };
 
     const auto name = finished.part == 1 ? finished.name + " (interrupted)"
                                          : finished.name + " (part " + std::to_string (finished.part) + ", interrupted)";
@@ -504,8 +606,7 @@ Result CommandBus::rollbackTransaction (const Author& author)
     if (finished.part > 1)
         message += "; its earlier parts were already in the history because other changes came in between, so undo those separately if needed";
 
-    if (const auto playback = playbackAfterChange (wasPlaying); ! playback.empty())
-        message += ". " + playback;
+    message += sentence (loopRegionRemark) + sentence (playbackAfterChange (wasPlaying));
 
     return { true, message };
 }
@@ -518,7 +619,7 @@ Result CommandBus::undo (const Author& author, UndoScope scope)
         if (transaction->author == author)
             return { false, "can't undo while your transaction " + doubleQuoted (transaction->name) + " is open; roll it back instead, or commit it first" };
 
-        if (scope == UndoScope::callersOwn && ! transaction->edits.empty())
+        if (scope == UndoScope::callersOwn && ! transaction->edits.empty() && ! cancelOut (transaction->edits))
             return { false, "didn't undo: the most recent change is part of the open transaction " + doubleQuoted (transaction->name) + " by "
                                 + nameFor (transaction->author, author) + ", not yours. Leave it, or undo with force to undo it anyway" };
 
@@ -549,7 +650,7 @@ Result CommandBus::undo (const Author& author, UndoScope scope)
 
     const auto playback = playbackAfterChange (wasPlaying);
     const auto message = "undid #" + std::to_string (entry.info.id) + " " + doubleQuoted (entry.info.description) + " by " + displayName (entry.info.author)
-                       + (playback.empty() ? std::string() : ". " + playback);
+                       + sentence (loopRegionRemark) + sentence (playback);
     entry.undoneBy = author;
     undone.push_back (std::move (entry));
     return { true, message };
@@ -582,7 +683,7 @@ Result CommandBus::redo (const Author& author, UndoScope scope)
 
     const auto playback = playbackAfterChange (wasPlaying);
     const auto message = "redid #" + std::to_string (entry.info.id) + " " + doubleQuoted (entry.info.description) + " by " + displayName (entry.info.author)
-                       + (playback.empty() ? std::string() : ". " + playback);
+                       + sentence (loopRegionRemark) + sentence (playback);
     done.push_back (std::move (entry));
     return { true, message };
 }

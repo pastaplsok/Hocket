@@ -41,9 +41,16 @@ namespace
         return items.begin() + static_cast<std::ptrdiff_t> (index);
     }
 
-    // Why a project couldn't be loaded, or nullopt if it could: written out,
-    // it must read back with no errors, and hold no file that no clip uses.
-    std::optional<std::string> validityProblem (const project::Project& candidate)
+    // The project as it reads back written out, so as a save and reload
+    // would leave it (project::canonical), or why it couldn't be loaded:
+    // written out, it must read back with no errors, and hold no file that no clip uses.
+    struct ReadBack
+    {
+        std::optional<project::Project> project;
+        std::string problem;
+    };
+
+    ReadBack readBack (const project::Project& candidate)
     {
         std::set<std::string, std::less<>> used;
 
@@ -53,24 +60,24 @@ namespace
 
         for (const auto& entry : candidate.notesFiles)
             if (! used.contains (entry.first))
-                return "it has notes for " + entry.first + ", which no clip uses";
+                return { {}, "it has notes for " + entry.first + ", which no clip uses" };
 
         const auto files = project::write (candidate);
-        const auto read = project::parse (files.at ("project.json"), [&files] (const std::string& path) -> std::optional<std::string>
+        auto read = project::parse (files.at ("project.json"), [&files] (const std::string& path) -> std::optional<std::string>
         {
             const auto found = files.find (path);
             return found == files.end() ? std::nullopt : std::optional<std::string> (found->second);
         });
 
         if (read.errors.empty())
-            return {};
+            return { std::move (read.project), {} };
 
         auto problem = project::formatDiagnostic (read.errors.front());
 
         if (read.errors.size() > 1)
             problem += " (and " + countText (read.errors.size() - 1, "more problem") + ")";
 
-        return problem;
+        return { {}, problem };
     }
 }
 
@@ -127,7 +134,9 @@ std::vector<edits::Edit> replacementEdits (const project::Project& from, const p
         }
     }
 
-    // Each track that stays: its settings, then its clips, front to back.
+    // Each track that stays: its settings, then its clips. A track keeps its
+    // clips in start order whatever order they come in (edits::InsertClip),
+    // so a clip that stays is touched only if its start or file changes.
     for (const auto& track : to.tracks)
     {
         const auto* was = staying (from, track);
@@ -142,37 +151,14 @@ std::vector<edits::Edit> replacementEdits (const project::Project& from, const p
             edits.push_back (edits::SetTrack { std::move (settings) });
         }
 
-        // Its clips as the edits so far leave them.
-        std::vector<std::string> clips;
-
-        for (const auto& clip : was->clips)
-            if (hasClip (track, clip.id))
-                clips.push_back (clip.id);
-
-        for (std::size_t i = 0; i < track.clips.size(); ++i)
+        for (const auto& clip : track.clips)
         {
-            const auto& clip = track.clips[i];
-            const auto found = std::ranges::find (clips, clip.id);
+            const auto found = std::ranges::find (was->clips, clip.id, &project::Clip::id);
 
-            if (found != clips.end() && found == at (clips, i))
-            {
-                if (! (*std::ranges::find (was->clips, clip.id, &project::Clip::id) == clip))
-                    edits.push_back (edits::SetClip { clip });
-
-                continue;
-            }
-
-            // New on this track, or out of order: put in its place. A clip
-            // removed and inserted by one command keeps playing as it was,
-            // unless its start changed.
-            if (found != clips.end())
-            {
-                edits.push_back (edits::RemoveClip { clip.id });
-                clips.erase (found);
-            }
-
-            edits.push_back (edits::InsertClip { track.id, i, clip });
-            clips.insert (at (clips, i), clip.id);
+            if (found == was->clips.end())
+                edits.push_back (edits::InsertClip { track.id, clip });
+            else if (! (*found == clip))
+                edits.push_back (edits::SetClip { clip });
         }
     }
 
@@ -186,17 +172,23 @@ std::vector<edits::Edit> replacementEdits (const project::Project& from, const p
 
 edits::Plan plan (const project::Project& project, const ReplaceProject& command)
 {
-    if (const auto problem = validityProblem (command.project))
-        return refused ("replace the project: the new project isn't valid: " + *problem);
+    // The new project as a save and reload would leave it, as the project in
+    // memory is (project::canonical): what the two differ in, they differ in
+    // as written, so the edits touch only that.
+    auto read = readBack (command.project);
 
-    // Compared as written: the same project, whatever order its clips are kept in.
-    if (project::write (command.project) == project::write (project))
+    if (! read.project)
+        return refused ("replace the project: the new project isn't valid: " + read.problem);
+
+    const auto& to = *read.project;
+
+    if (project::write (to) == project::write (project))
         return unchanged ("the project is already the same as the new one, so nothing changed and no history entry was added");
 
     return { { true, {} },
-             replacementEdits (project, command.project),
+             replacementEdits (project, to),
              command.description.empty() ? std::string ("replaced the project") : command.description,
-             replacementChanges (project, command.project),
+             { replacementChanges (project, to) },
              {} };
 }
 }

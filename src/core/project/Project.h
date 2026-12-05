@@ -108,7 +108,19 @@ namespace hocket::project
     using FileReader = std::function<std::optional<std::string> (const std::string& relativePath)>;
 
     // Validates project.json and reads each clip's .notes file through readFile.
+    // The project comes back as canonical() gives it, so as a save and reload
+    // would leave it, whatever order the files had things in.
     LoadResult parse (std::string_view projectJson, const FileReader& readFile);
+
+    // The project as saving it and loading it again would give it (SPEC §4.1,
+    // rule 6): each track's clips in start order, and each clip file's notes
+    // as notes::canonical() gives them. The project in memory is always so
+    // (CLAUDE.md). The project must be valid; one that isn't comes back as it is.
+    Project canonical (const Project& project);
+
+    // The order clips are kept and written in on a track: by start (and ID,
+    // though two clips on a track can't start together).
+    bool startsBefore (const Clip& a, const Clip& b);
 
     // Loads a project folder from disk. `beforeReading`, if given, is called
     // with each file's relative path ("project.json", "clips/bass.notes")

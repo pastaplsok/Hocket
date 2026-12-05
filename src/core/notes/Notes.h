@@ -112,6 +112,13 @@ namespace hocket::notes
     // With a drum map, a note it names is written by its name; others by note name.
     std::string write (const Clip& clip, Meter meter = {}, const DrumMap* drumMap = nullptr);
 
+    // The clip as writing it and reading it back would give it (SPEC §4.1,
+    // rule 6): notes in the order the writer writes them, comments attached
+    // and merged as the reader attaches them, and each note the drum map
+    // names spelt as namedSpelling(). The project in memory keeps its clips
+    // so (CLAUDE.md). The clip must be valid; one that isn't comes back as it is.
+    Clip canonical (const Clip& clip, Meter meter = {}, const DrumMap* drumMap = nullptr);
+
     // How a note that a drum map names is spelt in the model: sharp on a black
     // key, so it falls back to "A#5" if the map stops naming it.
     Accidental namedSpelling (int pitch);

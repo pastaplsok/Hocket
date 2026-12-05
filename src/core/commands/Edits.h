@@ -43,7 +43,8 @@ namespace hocket::commands::edits
         bool operator== (const SetMeter&) const = default;
     };
 
-    // A track with its clips, whose files must be in the project already.
+    // A track with its clips, whose files must be in the project already. Its
+    // clips are kept in start order, as every track's are (project::canonical).
     struct InsertTrack
     {
         std::size_t index = 0; // in the display order
@@ -77,11 +78,12 @@ namespace hocket::commands::edits
         bool operator== (const SetTrack&) const = default;
     };
 
-    // Its file must be in the project already.
+    // Its file must be in the project already. It goes in its place in the
+    // track's clips, which are kept in start order (project::startsBefore),
+    // so the order is the same whatever order clips come and go in.
     struct InsertClip
     {
         std::string trackId;
-        std::size_t index = 0; // in the track's clips
         project::Clip clip;
 
         bool operator== (const InsertClip&) const = default;
@@ -94,7 +96,8 @@ namespace hocket::commands::edits
         bool operator== (const RemoveClip&) const = default;
     };
 
-    // A clip's start and file; clip.id says which clip. Its file must be in the project already.
+    // A clip's start and file; clip.id says which clip. Its file must be in
+    // the project already. A new start moves it to its place in the track's clips.
     struct SetClip
     {
         project::Clip clip;
@@ -123,7 +126,10 @@ namespace hocket::commands::edits
         Result result;           // not ok: refused, saying why. Ok with no edits: it changes nothing, and says so
         std::vector<Edit> edits; // in the order they apply
         std::string description; // the history entry's: "added track trk-drums \"Drums\""
-        std::string remarks;     // anything else the result says, a sentence after the entry's: "clp-b now starts off a bar line, at 2.2"
+        // Anything else the result says, each a sentence after the entry's,
+        // without its full stop: "clp-b now starts off a bar line, at 2.2".
+        // Commands sent as one say each only once.
+        std::vector<std::string> remarks;
         std::string setting;     // for a gesture (SPEC §3.1): what it sets, e.g. "tempo"; changes to another setting end a gesture
     };
 }

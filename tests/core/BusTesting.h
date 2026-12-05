@@ -65,6 +65,24 @@ namespace hocket::testing
         std::vector<std::string> changes;
     };
 
+    // The project as saving and loading it would give it: its files written,
+    // and read back. They must be valid.
+    inline project::Project reloaded (const project::Project& project)
+    {
+        const auto files = project::write (project);
+        auto result = project::parse (files.at ("project.json"), [&files] (const std::string& path) -> std::optional<std::string>
+        {
+            const auto found = files.find (path);
+            return found == files.end() ? std::nullopt : std::optional<std::string> (found->second);
+        });
+
+        for (const auto& error : result.errors)
+            MESSAGE (project::formatDiagnostic (error));
+
+        REQUIRE (result.project);
+        return std::move (*result.project);
+    }
+
     // Writes the project's files and reads them back: they must be valid,
     // and write out the same again.
     inline void checkReadsBack (const project::Project& project)

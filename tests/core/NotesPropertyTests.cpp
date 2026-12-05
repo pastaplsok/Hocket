@@ -27,15 +27,17 @@ namespace
         return randomInt (rng, 1, n) == 1;
     }
 
-    // Printable text without trailing whitespace, as the parser would keep it.
+    // Printable UTF-8 text without trailing whitespace, as the parser would keep it.
     std::string randomCommentText (Rng& rng)
     {
-        static constexpr std::string_view characters = " abcxyz#[]/.+-0123456789@—";
+        // Whole characters, so the text stays UTF-8 (SPEC §5.4).
+        static constexpr std::string_view characters[] = { " ", "a", "b", "c", "x", "y", "z", "#", "[", "]", "/", ".", "+", "-", "0", "1",
+                                                            "2", "3", "4", "5", "6", "7", "8", "9", "@", "—", "é", "♯" };
         std::string text = oneIn (rng, 4) ? "" : " ";
         const auto size = randomInt (rng, 0, 12);
 
         for (int i = 0; i < size; ++i)
-            text += characters[static_cast<std::size_t> (randomInt (rng, 0, static_cast<int> (characters.size()) - 1))];
+            text += characters[static_cast<std::size_t> (randomInt (rng, 0, static_cast<int> (std::size (characters)) - 1))];
 
         while (! text.empty() && text.back() == ' ')
             text.pop_back();

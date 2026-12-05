@@ -27,6 +27,7 @@ namespace hocket::commands
     struct TransportSettings
     {
         std::optional<TickRange> loopRegion; // none: play plays the whole song
+        notes::Meter loopRegionMeter;        // the time signature the region was set in, whose bars a client gave it in
         bool looping = true;                 // off: play runs to the end once, and stops
         notes::Ticks seekPosition = 0;       // the last seek's; play starts there when it's in what plays
 

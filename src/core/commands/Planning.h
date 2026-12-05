@@ -35,7 +35,8 @@ namespace hocket::commands::planning
     edits::Plan plan (const project::Project& project, const ReplaceProject& command);
 
     // The edits that turn `from` into `to` exactly, touching only what
-    // differs, in an order each can apply in.
+    // differs, in an order each can apply in. Both are canonical
+    // (project::canonical), as the project in memory always is.
     std::vector<edits::Edit> replacementEdits (const project::Project& from, const project::Project& to);
 
     // A refusal: what was being done, why not, and how to fix it.
@@ -56,4 +57,18 @@ namespace hocket::commands::planning
 
     // "a", "a and b", "a, b and c"
     std::string listText (const std::vector<std::string>& items);
+
+    // A clip file's notes before and after a drum map came to name some of
+    // them, which respells them (SPEC §5.2), and the clips whose notes they are.
+    struct Respelling
+    {
+        std::vector<std::string> clips; // linked clips share the notes
+        notes::Clip before;
+        notes::Clip after;
+    };
+
+    // Which notes were respelt, and in which clips, for a result: "Respelt
+    // the notes trk-d's drum map came to name: in clp-d, 1.2 Bb5 as A#5 and
+    // 1.3 Db2 as C#2 (...)". Empty when none were.
+    std::string respellingRemark (const std::vector<Respelling>& respellings, notes::Meter meter, std::string_view trackId);
 }

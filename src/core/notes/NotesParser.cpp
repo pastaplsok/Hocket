@@ -1,3 +1,4 @@
+#include "core/Utf8.h"
 #include "core/notes/Notes.h"
 #include "core/notes/NotesSyntax.h"
 
@@ -83,8 +84,14 @@ namespace
 
         ParseResult run (std::string_view text)
         {
-            if (text.starts_with ("\xEF\xBB\xBF"))
-                text.remove_prefix (3);
+            // An editor may start a UTF-8 file with a byte order mark (SPEC §5.4).
+            if (text.starts_with (utf8::byteOrderMark))
+                text.remove_prefix (utf8::byteOrderMark.size());
+
+            // Saved as UTF-16, every line would be wrong, so this says it once.
+            if (text.starts_with ("\xFF\xFE") || text.starts_with ("\xFE\xFF"))
+                return { {}, { { 1, 1, "this file is UTF-16 (it starts with UTF-16's byte order mark), but .notes files are UTF-8: "
+                                       "save it as UTF-8 (in Notepad: File, Save as, Encoding: UTF-8)" } } };
 
             int lineNumber = 0;
 
@@ -96,7 +103,8 @@ namespace
                 if (line.ends_with ('\r'))
                     line.remove_suffix (1);
 
-                parseLine (line, ++lineNumber);
+                if (isText (line, ++lineNumber))
+                    parseLine (line, lineNumber);
 
                 if (newline == std::string_view::npos)
                     break;
@@ -146,6 +154,35 @@ namespace
         void error (int line, int column, std::string message)
         {
             errors.push_back ({ line, column, std::move (message) });
+        }
+
+        // Whether the line is UTF-8 text that can be read, or else says why
+        // not (SPEC §5.4). A file in another encoding (Windows' ANSI code
+        // page, say) would be read wrongly, and the API couldn't send it back as it is.
+        bool isText (std::string_view line, int lineNumber)
+        {
+            if (const auto bad = utf8::firstInvalidByte (line))
+            {
+                static constexpr char hex[] = "0123456789ABCDEF";
+                const auto byte = static_cast<unsigned char> (line[*bad]);
+                const auto value = std::string ("0x") + hex[byte >> 4] + hex[byte & 0xf];
+
+                error (lineNumber, static_cast<int> (*bad) + 1,
+                       "this line isn't UTF-8 text: the byte at column " + std::to_string (*bad + 1) + " (" + value
+                           + ") isn't part of a UTF-8 character. .notes files are UTF-8, and this one was most likely saved in another "
+                             "encoding (such as Windows' ANSI code page): save it as UTF-8 (in Notepad: File, Save as, Encoding: UTF-8)");
+                return false;
+            }
+
+            if (const auto mark = line.find (utf8::byteOrderMark); mark != std::string_view::npos)
+            {
+                error (lineNumber, static_cast<int> (mark) + 1,
+                       "there's a byte order mark (U+FEFF) here: an invisible character some editors put at the start of a file, "
+                       "which two files joined together leave in the middle. It's allowed only at the very start of the file, so remove it");
+                return false;
+            }
+
+            return true;
         }
 
         static int endColumn (const Field& field)

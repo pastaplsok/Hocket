@@ -54,6 +54,8 @@ namespace hocket::commands
     class CommandBus
     {
     public:
+        // Starts from the project as a save and reload would leave it
+        // (project::canonical), as it stays after every command (CLAUDE.md).
         explicit CommandBus (project::Project project);
 
         const project::Project& project() const { return currentProject; }
@@ -65,8 +67,8 @@ namespace hocket::commands
         // set_song). Each is planned against the project as the ones before
         // it leave it, and all apply or none does. The entry's description is
         // each changing command's, joined with "; "; commands that change
-        // nothing are left out, and if none changes anything, nothing is
-        // added. Transport commands can't be among them.
+        // nothing are left out, and if none changes anything, or their
+        // changes cancel out, nothing is added. Transport commands can't be among them.
         Result executeAsOne (const std::vector<Command>& commands, const Author& author);
 
         Result beginTransaction (const Author& author, const std::string& name);
@@ -254,9 +256,27 @@ namespace hocket::commands
         void applyForward (const Edits&);
         void applyInverse (const Edits&);
 
+        // After edits apply: fits the loop region to the song (below), tells
+        // the listeners, then the transport if the region changed.
+        void afterEdits (const std::vector<Change>&);
+
+        // A loop region past the longest song in the time signature now (SPEC
+        // §3.1) is cut to end there, or cleared if it starts there. Says what
+        // it did, for the result, or nothing.
+        std::string fitLoopRegionToSong();
+        std::string loopRegionRemark; // what the last edits' fitLoopRegionToSong() said
+
         // A new entry, whose state is `revision`, or a new revision if 0.
         void record (const Author& author, std::string description, Edits edits, Revision revision = 0);
+
+        // Closes the open transaction's part, making its edits an entry,
+        // unless they cancel out (cancelOut): then there's no entry, and the
+        // transaction carries on as the same part.
         void closeTransactionPart();
+
+        // Whether these edits, the last applied, leave the project as it was
+        // before them, as written: an entry of them would change nothing (SPEC §3.1).
+        bool cancelOut (const Edits&) const;
         void notify (const std::vector<Change>&);
     };
 }
