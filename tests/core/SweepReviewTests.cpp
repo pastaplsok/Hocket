@@ -155,7 +155,7 @@ TEST_CASE ("review #4: a session's number is part of its display name, but not o
 // Finding 8: a message of millions of tiny values took a second and a
 // gigabyte to read; finding 9: errors quoted bad values whole.
 
-TEST_CASE ("review #7: JSON with more values than the reader allows is refused before it's parsed" * doctest::should_fail())
+TEST_CASE ("review #7: JSON with more values than the reader allows is refused before it's parsed")
 {
     CHECK (project::readJson (R"({"a": 1, "b": [true, false, null], "c": "x"})", 7).value);
     const auto over = project::readJson (R"({"a": 1, "b": [true, false, null], "c": "x"})", 6);

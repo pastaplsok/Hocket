@@ -87,12 +87,17 @@ namespace
         std::string_view number; // the one too big
     };
 
-    // JSON's tokens, as far as nesting and numbers go: strings (escapes and
-    // all) are skipped whole, so brackets and digits in them don't count. The
-    // first problem in the text, or none. Never recursive, so any depth is safe.
-    Scan scan (std::string_view text)
+    // JSON's tokens, as far as nesting, numbers and values go: strings
+    // (escapes and all) are skipped whole, so brackets and digits in them
+    // don't count. The first problem in the text, or none. Never recursive,
+    // so any depth is safe.
+    Scan scan (std::string_view text, std::size_t maxValues)
     {
         int depth = 0;
+        std::size_t values = 0;
+
+        // Counts one more value: true while there's room for it.
+        const auto counted = [&values, maxValues] { return ++values <= maxValues; };
 
         for (std::size_t i = 0; i < text.size();)
         {
@@ -100,12 +105,25 @@ namespace
 
             if (c == '"')
             {
+                const auto start = i;
                 i = skipString (text, i);
+
+                // A key is followed by a colon, and isn't a value.
+                auto next = i;
+
+                while (next < text.size() && isSpace (text[next]))
+                    ++next;
+
+                if ((next >= text.size() || text[next] != ':') && ! counted())
+                    return { JsonRead::Problem::tooManyValues, start, {} };
             }
             else if (c == '[' || c == '{')
             {
                 if (++depth > maxJsonDepth)
                     return { JsonRead::Problem::tooDeep, i, {} };
+
+                if (! counted())
+                    return { JsonRead::Problem::tooManyValues, i, {} };
 
                 ++i;
             }
@@ -123,6 +141,17 @@ namespace
 
                 if (const auto number = text.substr (start, i - start); overflows (number))
                     return { JsonRead::Problem::numberOutOfRange, start, number };
+
+                if (! counted())
+                    return { JsonRead::Problem::tooManyValues, start, {} };
+            }
+            else if (c == 't' || c == 'f' || c == 'n')
+            {
+                // Outside strings, each of true, false and null has just one of these letters.
+                if (! counted())
+                    return { JsonRead::Problem::tooManyValues, i, {} };
+
+                ++i;
             }
             else
             {
@@ -134,14 +163,19 @@ namespace
     }
 }
 
-JsonRead readJson (std::string_view text, std::size_t)
+JsonRead readJson (std::string_view text, std::size_t maxValues)
 {
-    const auto found = scan (text);
+    const auto found = scan (text, maxValues);
 
     if (found.problem == JsonRead::Problem::tooDeep)
         return { {}, found.problem, found.offset,
                  "is nested more than " + std::to_string (maxJsonDepth) + " deep here: objects and arrays inside one another "
                      + std::to_string (maxJsonDepth + 1) + " times, where nothing Hocket reads needs more than a few" };
+
+    if (found.problem == JsonRead::Problem::tooManyValues)
+        return { {}, found.problem, found.offset,
+                 "has more than " + std::to_string (maxValues) + " values by here (objects, arrays, strings, numbers, true, false and null, "
+                     "not counting keys), so it wasn't read: a tool call holds a few dozen" };
 
     if (found.problem == JsonRead::Problem::numberOutOfRange)
         return { {}, found.problem, found.offset,

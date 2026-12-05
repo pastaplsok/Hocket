@@ -278,7 +278,7 @@ TEST_CASE ("review #1: the bridge takes invisible characters and spaces at eithe
     CHECK (mcp::fitName ("my-song\xE2\x81\xA0") == "my-song");
 }
 
-TEST_CASE ("review #8: the bridge refuses a message with more JSON values than maxMessageValues before reading it" * doctest::should_fail())
+TEST_CASE ("review #8: the bridge refuses a message with more JSON values than maxMessageValues before reading it")
 {
     Setup setup;
     mcp::Bridge bridge (setup.options ("s1"));

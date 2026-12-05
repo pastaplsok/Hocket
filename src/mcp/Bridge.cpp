@@ -139,8 +139,9 @@ std::string Bridge::handleRequest (std::string_view message)
                            "the message is " + std::to_string (message.size()) + " bytes, but hocket-mcp takes at most " + capText()
                                + " in one, so nothing was sent to Hocket");
 
-    // With Hocket's limits (SPEC §4.1), so nothing read can be too deep to copy.
-    auto read = project::readJson (message);
+    // With Hocket's limits (SPEC §4.1, §6.3), so nothing read can be too deep
+    // to copy, nor so many values that reading takes long.
+    auto read = project::readJson (message, api::maxMessageValues);
 
     if (! read.value)
     {

@@ -514,7 +514,7 @@ TEST_CASE ("review #7: only a few connections may wait to say hello at once; mor
 // Finding 8: one message of millions of tiny values took the message thread
 // 1.4 s and a gigabyte; finding 9: errors quoted a bad value whole.
 
-TEST_CASE ("review #8: after hello, a message with more JSON values than maxMessageValues is refused before it's read" * doctest::should_fail())
+TEST_CASE ("review #8: after hello, a message with more JSON values than maxMessageValues is refused before it's read")
 {
     Fixture fixture;
     const auto [connection, shown] = fixture.hello ("Claude", "s1");
