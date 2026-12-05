@@ -1,6 +1,7 @@
 #include "api/TokenFile.h"
 
 #include "core/Paths.h"
+#include "core/project/StrictJson.h"
 #include "platform/Platform.h"
 
 #include <nlohmann/json.hpp>
@@ -53,7 +54,7 @@ std::optional<ApiInfo> readTokenFile (const std::filesystem::path& file)
     if (! text)
         return {};
 
-    const auto json = Json::parse (*text, nullptr, false);
+    const auto json = project::readJson (*text).value.value_or (Json (Json::value_t::discarded));
 
     if (! json.is_object()
         || ! json.contains ("port") || ! json.at ("port").is_number_integer()

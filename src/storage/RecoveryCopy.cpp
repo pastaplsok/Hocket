@@ -1,6 +1,7 @@
 #include "storage/RecoveryCopy.h"
 
 #include "core/Paths.h"
+#include "core/project/StrictJson.h"
 #include "platform/Platform.h"
 #include "storage/Formats.h"
 
@@ -76,7 +77,7 @@ namespace
 
     std::optional<RecoveryInfo> parseRecoveryInfo (std::string_view text)
     {
-        const auto json = nlohmann::json::parse (text.begin(), text.end(), nullptr, false);
+        const auto json = project::readJson (text).value.value_or (nlohmann::json (nlohmann::json::value_t::discarded));
 
         if (json.is_discarded() || ! json.is_object() || ! json.contains ("project") || ! json.at ("project").is_string() || ! json.contains ("written")
             || ! json.at ("written").is_string())

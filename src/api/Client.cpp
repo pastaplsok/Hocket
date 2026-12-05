@@ -1,5 +1,7 @@
 #include "api/Client.h"
 
+#include "core/project/StrictJson.h"
+
 #include <ixwebsocket/IXNetSystem.h>
 #include <ixwebsocket/IXWebSocket.h>
 
@@ -70,8 +72,9 @@ std::string Client::connect (int port, std::chrono::milliseconds timeout)
             case ix::WebSocketMessageType::Message:
             {
                 // One request at a time, so an error about a message the API
-                // couldn't read (no ID) answers the one waiting.
-                auto json = Json::parse (message->str, nullptr, false);
+                // couldn't read (no ID) answers the one waiting. Read with
+                // Hocket's limits (SPEC §4.1); a reply that breaks them is dropped.
+                auto json = project::readJson (message->str).value.value_or (Json (Json::value_t::discarded));
 
                 if (shared->awaiting == 0 || ! json.is_object() || ! json.contains ("id"))
                     return;

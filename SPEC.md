@@ -2,7 +2,7 @@
 
 > **Hocket** (n.): a medieval technique where one melody is split between two voices, each playing while the other rests. Two players building one line together.
 
-> Status: **Draft v0.33** — 2026-12-04
+> Status: **Draft v0.34** — 2026-12-05
 > Authors: Lee + Claude
 > Sections marked **TBD** are still open and will be filled in as design discussions continue.
 
@@ -140,6 +140,7 @@ my-song/
 
 ### 4.1 Rules
 1. **JSON for structure** (`project.json`): strict, universally supported, reliably written by models. Validated against a published **JSON Schema** (comes in v1; until then the loader's validation, §4.4, is the reference).
+   - **Limits on all JSON Hocket reads** (bug sweep area 4): `project.json`, `kit.json`, the files in `.hocket`, the API's messages and the bridge's. Objects and arrays nest at most 64 deep (a `project.json` is 5 deep, an MCP tool call 6), and a number must fit a double (about 1.8e308). Past either, the text is refused, saying where, as invalid JSON is; nothing is read from it.
 2. **Compact text notation for notes** (`.notes`) — see §5. Note data is where size explodes; a JSON object per note would cost ~6× the tokens.
 3. **Musical units everywhere**: bars/beats, note names, real parameter units (`"cutoff": "2.4kHz"`) for native devices.
 4. **VST parameters** stored as normalized value **plus** the plugin's display string, so a model sees `Attack: 12 ms`, not `Param 4: 0.0347`.

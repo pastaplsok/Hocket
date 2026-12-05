@@ -3,6 +3,7 @@
 #include "core/Paths.h"
 #include "storage/Formats.h"
 #include "core/project/Rules.h"
+#include "core/project/StrictJson.h"
 #include "platform/Platform.h"
 
 #include <nlohmann/json.hpp>
@@ -141,7 +142,7 @@ namespace
 
     std::optional<SaveJson> parseSaveJson (std::string_view text)
     {
-        const auto json = nlohmann::json::parse (text.begin(), text.end(), nullptr, false);
+        const auto json = project::readJson (text).value.value_or (nlohmann::json (nlohmann::json::value_t::discarded));
 
         if (json.is_discarded() || ! json.is_object() || ! json.contains ("time") || ! json.at ("time").is_string())
             return {};
@@ -191,7 +192,7 @@ namespace
     std::vector<std::string> clipFilesNamedIn (std::string_view projectJson)
     {
         std::vector<std::string> files;
-        const auto json = nlohmann::json::parse (projectJson.begin(), projectJson.end(), nullptr, false);
+        const auto json = project::readJson (projectJson).value.value_or (nlohmann::json (nlohmann::json::value_t::discarded));
 
         if (json.is_discarded() || ! json.is_object() || ! json.contains ("tracks") || ! json.at ("tracks").is_array())
             return files;
@@ -484,7 +485,7 @@ namespace
     // wouldn't.
     std::optional<Marker> parseMarker (std::string_view text)
     {
-        const auto json = nlohmann::json::parse (text.begin(), text.end(), nullptr, false);
+        const auto json = project::readJson (text).value.value_or (nlohmann::json (nlohmann::json::value_t::discarded));
 
         const auto stringAt = [] (const nlohmann::json& object, const char* key) -> std::optional<std::string>
         {

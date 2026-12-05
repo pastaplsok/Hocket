@@ -59,7 +59,7 @@ namespace
 // Finding 1: one message before hello crashed Hocket, and finding 2: limits
 // everywhere JSON comes in.
 
-TEST_CASE ("area 4 #2: JSON is read no deeper than maxJsonDepth, whatever the text holds" * doctest::should_fail())
+TEST_CASE ("area 4 #2: JSON is read no deeper than maxJsonDepth, whatever the text holds")
 {
     CHECK (project::readJson (nested (project::maxJsonDepth)).value);
 
@@ -82,7 +82,7 @@ TEST_CASE ("area 4 #2: JSON is read no deeper than maxJsonDepth, whatever the te
     CHECK (bad.offset == 8);
 }
 
-TEST_CASE ("area 4 #3: a number too big for a double is a problem of its own, not an exception" * doctest::should_fail())
+TEST_CASE ("area 4 #3: a number too big for a double is a problem of its own, not an exception")
 {
     project::JsonRead read;
     CHECK_NOTHROW (read = project::readJson (R"({"tempo": 1e999})"));
@@ -99,7 +99,7 @@ TEST_CASE ("area 4 #3: a number too big for a double is a problem of its own, no
     CHECK (project::readJson ("[123456789012345678901234567890]").value);
 }
 
-TEST_CASE ("area 4 #1: a request's ID is found in a message that can't be read as a whole" * doctest::should_fail())
+TEST_CASE ("area 4 #1: a request's ID is found in a message that can't be read as a whole")
 {
     CHECK (project::memberText (R"({"jsonrpc": "2.0", "id": 7, "method": "hello", "params": [[[)", "id") == "7");
     CHECK (project::memberText (R"({"params": {"id": 3}, "id": "abc"})", "id") == "\"abc\"");
@@ -112,7 +112,7 @@ TEST_CASE ("area 4 #1: a request's ID is found in a message that can't be read a
     CHECK_FALSE (project::memberText ("", "id"));
 }
 
-TEST_CASE ("area 4 #2: project.json and kit.json are read with the limits, each problem at its place" * doctest::should_fail())
+TEST_CASE ("area 4 #2: project.json and kit.json are read with the limits, each problem at its place")
 {
     // Nested too deep: an error at the bracket that's too deep.
     const auto json = projectJson (nested (100));

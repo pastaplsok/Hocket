@@ -300,7 +300,7 @@ TEST_CASE ("a save.json from before it listed its files is taken at its word")
     CHECK (result.kept->info == SaveInfo { firstSaved, "Lee", "" });
 }
 
-TEST_CASE ("area 4 #2: a save.json nested deeper than Hocket reads is no save.json" * doctest::should_fail())
+TEST_CASE ("area 4 #2: a save.json nested deeper than Hocket reads is no save.json")
 {
     // Bug sweep area 4: Hocket's own files in .hocket are read with the same
     // limits as everything else, so one nested too deep doesn't read at all.
