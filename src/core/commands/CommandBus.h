@@ -268,7 +268,15 @@ namespace hocket::commands
 
         // A new entry, whose state is `revision`, or a new revision if 0.
         void record (const Author& author, std::string description, Edits edits, Revision revision = 0);
+
+        // Closes the open transaction's part, making its edits an entry,
+        // unless they cancel out (cancelOut): then there's no entry, and the
+        // transaction carries on as the same part.
         void closeTransactionPart();
+
+        // Whether these edits, the last applied, leave the project as it was
+        // before them, as written: an entry of them would change nothing (SPEC §3.1).
+        bool cancelOut (const Edits&) const;
         void notify (const std::vector<Change>&);
     };
 }

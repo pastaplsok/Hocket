@@ -467,10 +467,31 @@ void CommandBus::closeTransactionPart()
     if (! transaction || transaction->edits.empty())
         return;
 
+    // Edits that cancel out make no entry (SPEC §3.1). The project is as it
+    // was before them, so its revision is the one before them too.
+    if (cancelOut (transaction->edits))
+    {
+        transaction->edits = {};
+        transaction->revision = 0;
+        return;
+    }
+
     // The project doesn't change, so the entry keeps the part's revision.
     record (transaction->author, transaction->name + " (part " + std::to_string (transaction->part) + ")", std::exchange (transaction->edits, {}),
             std::exchange (transaction->revision, 0));
     ++transaction->part;
+}
+
+bool CommandBus::cancelOut (const Edits& entryEdits) const
+{
+    auto before = currentProject;
+    std::vector<Change> ignored;
+
+    for (auto i = entryEdits.inverse.size(); i-- > 0;)
+        edits::apply (before, entryEdits.inverse[i], ignored);
+
+    // Both are canonical, so equal means the same as written.
+    return before == currentProject;
 }
 
 //==============================================================================
@@ -513,6 +534,11 @@ Result CommandBus::commitTransaction (const Author& author)
         return { true, finished.part == 1 ? "committed " + doubleQuoted (finished.name) + " with no changes; nothing was added to the history"
                                           : "committed " + doubleQuoted (finished.name) + "; its earlier parts are already in the history" };
 
+    // Its changes leave the project as it was: no entry (SPEC §3.1).
+    if (cancelOut (finished.edits))
+        return { true, "committed " + doubleQuoted (finished.name) + (finished.part == 1 ? ": its" : ": the changes since its earlier parts, which are in the history,")
+                           + " cancel out, so nothing changed and no history entry was added" };
+
     const auto name = finished.part == 1 ? finished.name : finished.name + " (part " + std::to_string (finished.part) + ")";
     const auto id = nextEntryId;
     record (finished.author, name, std::move (finished.edits), finished.revision);
@@ -532,6 +558,11 @@ Result CommandBus::interruptTransaction (const Author& author)
     if (finished.edits.empty())
         return { true, closed + (finished.part == 1 ? " with no edits, so nothing was added to the history"
                                                     : "; its earlier parts are already in the history, and the last part had no edits") };
+
+    if (cancelOut (finished.edits))
+        return { true, closed + (finished.part == 1 ? "; its changes cancel out, so nothing changed and nothing was added to the history"
+                                                    : "; its earlier parts are already in the history, and the last part's changes cancel out, "
+                                                      "so nothing changed since them") };
 
     const auto name = finished.part == 1 ? finished.name + " (interrupted)"
                                          : finished.name + " (part " + std::to_string (finished.part) + ", interrupted)";
@@ -571,7 +602,7 @@ Result CommandBus::undo (const Author& author, UndoScope scope)
         if (transaction->author == author)
             return { false, "can't undo while your transaction " + doubleQuoted (transaction->name) + " is open; roll it back instead, or commit it first" };
 
-        if (scope == UndoScope::callersOwn && ! transaction->edits.empty())
+        if (scope == UndoScope::callersOwn && ! transaction->edits.empty() && ! cancelOut (transaction->edits))
             return { false, "didn't undo: the most recent change is part of the open transaction " + doubleQuoted (transaction->name) + " by "
                                 + nameFor (transaction->author, author) + ", not yours. Leave it, or undo with force to undo it anyway" };
 

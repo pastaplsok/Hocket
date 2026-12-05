@@ -590,7 +590,7 @@ namespace
 //==============================================================================
 // Review 1: a transaction whose changes cancel out added an entry that changed nothing.
 
-TEST_CASE ("review 1: a transaction whose changes cancel out adds no entry when it's committed, and leaves nothing unsaved" * doctest::should_fail())
+TEST_CASE ("review 1: a transaction whose changes cancel out adds no entry when it's committed, and leaves nothing unsaved")
 {
     CommandBus bus (drumsProject ("@length 1bar\n\n1.1 kick 1/16 v100\n"));
     REQUIRE (bus.beginTransaction (claude, "tried a quieter drum track").ok);
@@ -618,7 +618,7 @@ TEST_CASE ("review 1: a transaction whose changes cancel out adds no entry when 
     CHECK (bus.hasUnsavedChanges());
 }
 
-TEST_CASE ("review 1: a transaction part whose changes cancel out adds no entry when another author's command splits it" * doctest::should_fail())
+TEST_CASE ("review 1: a transaction part whose changes cancel out adds no entry when another author's command splits it")
 {
     CommandBus bus (drumsProject ("@length 1bar\n\n1.1 kick 1/16 v100\n"));
     REQUIRE (bus.beginTransaction (claude, "tried a quieter drum track").ok);
@@ -645,7 +645,7 @@ TEST_CASE ("review 1: a transaction part whose changes cancel out adds no entry 
     CHECK (bus.history().size() == 1);
 }
 
-TEST_CASE ("review 1: an interrupted transaction whose changes cancel out adds no entry" * doctest::should_fail())
+TEST_CASE ("review 1: an interrupted transaction whose changes cancel out adds no entry")
 {
     CommandBus bus (drumsProject ("@length 1bar\n\n1.1 kick 1/16 v100\n"));
     REQUIRE (bus.beginTransaction (claude, "tried a quieter drum track").ok);
