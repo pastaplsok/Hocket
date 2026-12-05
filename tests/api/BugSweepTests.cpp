@@ -430,7 +430,7 @@ TEST_CASE ("area 4 #6: an internal error says what to check for the tool it was 
 //==============================================================================
 // Finding 8, smaller: add_clip said less than write_clip.
 
-TEST_CASE ("area 4 #9: add_clip says how its text was stored, and names drum notes as write_clip does" * doctest::should_fail())
+TEST_CASE ("area 4 #9: add_clip says how its text was stored, and names drum notes as write_clip does")
 {
     Fixture fixture;
     kits::KitCatalog catalog;

@@ -65,7 +65,7 @@ To update, install again (step 1), then restart hocket-mcp: start a new Claude C
 
 ## When something's wrong
 
-- **"Hocket isn't running"**: start `hocket-headless --play`. The token file, `%LOCALAPPDATA%\Hocket\api.json`, exists only while it runs.
+- **"Hocket isn't running"**: start `hocket-headless --play`. The token file, `%LOCALAPPDATA%\Hocket\api.json`, is written when it starts and removed when it stops; one a crash leaves behind names a Hocket that isn't running, so hocket-mcp says the same, and the next `--play` replaces it.
 - **hocket is missing from `/mcp`, or fails to connect**: check `claude mcp list`, and the path in the registration.
 - **Logs**: Hocket prints an `API:` line for each connection and change. hocket-mcp writes a line to stderr for each connection and failure, which Claude Code keeps in its MCP logs. With Claude Code 2.1 they're in `%LOCALAPPDATA%\claude-cli-nodejs\Cache\<folder>\mcp-logs-hocket\`, where `<folder>` is the session's folder with `:` and `\` turned into `-`, e.g. `D--Music-my-song`.
 

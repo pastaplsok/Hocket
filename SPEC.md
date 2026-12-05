@@ -446,7 +446,7 @@ Milestone 1's set (agreed with Lee on 2026-11-21), 22 tools:
 | `read_clip` | `clip_id`, `bars`? | A clip's `.notes` text, whole or some of its bars (§6.2). |
 | `write_clip` | `clip_id`, `notes` | Replaces a clip's notes; a new `@length` resizes it (§6.2). Its description has the `.notes` reference and the standard drum map. |
 | `patch_clip` | `clip_id`, `edits`: [{`old`?, `new`?}] | Removes and adds notes (§6.2). |
-| `add_clip` | `track_id`, `start`, one of `bars` (empty), `notes`, `linked_to`, `copy_of`; `id`?, `file`? | A new clip. Hocket makes its ID and file name unless given. |
+| `add_clip` | `track_id`, `start`, one of `bars` (empty), `notes`, `linked_to`, `copy_of`; `id`?, `file`? | A new clip. Hocket makes its ID and file name unless given. The result says what `write_clip`'s would (§6.2): whether `notes` was stored as sent, and on a drums track the notes its drum map doesn't name or its kit can't play. |
 | `move_clip` | `clip_id`, `start`, `track_id`? | To a new start, and another track if given. |
 | `remove_clip` | `clip_id` | |
 | `make_clip_unique` | `clip_id`, `file`? | Gives a linked clip a file of its own. |
@@ -466,7 +466,7 @@ Milestone 1's set (agreed with Lee on 2026-11-21), 22 tools:
 - **The overview shows a clip's file** only when it isn't the one the clip's ID implies (`clp-verse` → `clips/verse.notes`), or the clip is linked; a tool description says so.
 - **The transport's state:** what play plays (the loop region or the whole song), on a loop or once, where play starts, whether it's playing and where the playhead is, and, when it's playing but the audio device has asked for no audio in 2 s or more (unplugged, say, or its driver stopped), that audio isn't reaching the device (PR #2's review); and the **output line**: the peak level and the count of samples over full scale, which restart at each transport play, with how much has played since: the time, and the complete passes of what plays when looping ("Output since play started: 42 s, 2 complete passes; peak +0.4 dBFS, 312 samples over full scale, so the mix clips"). It needs `--play`'s master meter (§9), whose exit report still covers the whole run.
 - **A change that moves the playhead or stops playback says so** in its result: one that ends the song before the playhead wraps it while looping (§3.3), or stops playback with loop off.
-- **Annotations:** the four reading tools carry MCP's `readOnlyHint`. The others carry none until Lee decides on the rest (`destructiveHint` especially, whose effect on Claude Code's approval prompts was looked into on 2026-11-21).
+- **Annotations:** the four reading tools carry MCP's `readOnlyHint: true`. The others carry `readOnlyHint: false` and nothing else, which MCP reads as it reads no annotation, until Lee decides on the rest (`destructiveHint` especially, whose effect on Claude Code's approval prompts was looked into on 2026-11-21).
 
 Later milestones add `read_automation` / `write_automation` (Milestone 6), routing and device tools with `set_params` (Milestone 5), and `render_section` / `analyze` (Milestone 8, §7).
 

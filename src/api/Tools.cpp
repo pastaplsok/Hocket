@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <set>
 
 namespace hocket::api
 {
@@ -967,25 +968,44 @@ namespace
         else
             content = commands::CopyOf { stringArgument (arguments, "copy_of") };
 
-        const auto& project = call.bus.project();
-        const auto before = project::write (project);
-        const auto result = call.bus.execute (commands::AddClip { stringArgument (arguments, "track_id"), stringArgument (arguments, "start"),
-                                                                  std::move (content), stringArgument (arguments, "id"), stringArgument (arguments, "file") },
+        const auto trackId = stringArgument (arguments, "track_id");
+        std::set<std::string> before;
+
+        if (const auto* track = project::findTrack (call.bus.project(), trackId))
+            for (const auto& clip : track->clips)
+                before.insert (clip.id);
+
+        const auto result = call.bus.execute (commands::AddClip { trackId, stringArgument (arguments, "start"), std::move (content),
+                                                                  stringArgument (arguments, "id"), stringArgument (arguments, "file") },
                                               call.caller);
 
-        if (! result.ok || ! arguments.contains ("notes"))
+        if (! result.ok)
             return fromBus (result);
 
         // The new clip is the one the track didn't have.
-        const auto* track = project::findTrack (call.bus.project(), stringArgument (arguments, "track_id"));
-        std::string notices;
+        const auto& project = call.bus.project();
+        const auto* track = project::findTrack (project, trackId);
+        const project::Clip* added = nullptr;
 
         if (track != nullptr)
             for (const auto& clip : track->clips)
-                if (project::findClip (call.bus.project(), clip.id) != nullptr && result.message.find (" " + clip.id + " ") != std::string::npos)
-                    notices = clipNotices (call.bus, clip.id);
+                if (! before.contains (clip.id))
+                    added = &clip;
 
-        return success (result.message + notices);
+        if (added == nullptr)
+            return fromBus (result);
+
+        // What write_clip says (SPEC §6.4): how text sent was stored, and the drum notes without names or pieces.
+        std::string stored;
+
+        if (const auto sent = optionalString (arguments, "notes"))
+        {
+            const auto changes = describeChanges (*sent, notes::write (project::notesOf (project, *added), project.meter, project::drumMapOf (*track)));
+            stored = changes.empty() ? "Stored exactly as you sent it."
+                                     : "Stored in canonical form, which differs from what you sent: " + changes + ". read_clip returns the stored text.";
+        }
+
+        return clipWritten (call, result, added->id, stored);
     }
 
     ToolResult moveClip (const Call& call)
@@ -1401,8 +1421,9 @@ namespace
                readClip },
 
         Tool { "write_clip", false,
-               "Replaces all of a clip's notes with new .notes text. If Hocket is playing, the change is heard on the next pass "
-               "of the loop. The text is checked first: if anything is wrong, nothing changes and the result lists every "
+               "Replaces all of a clip's notes with new .notes text. If Hocket is playing, the change is heard as the playhead "
+               "reaches it: a note it adds starts the next time the playhead reaches its start, and a sounding note it takes away "
+               "stops. The text is checked first: if anything is wrong, nothing changes and the result lists every "
                "problem as line:column. The result names the new history entry, and says whether Hocket stored the text "
                "exactly as sent or reformatted it to canonical form.\n"
                "\n"
@@ -1473,7 +1494,8 @@ namespace
                "Adds a clip to a track at a song position. Give exactly one of: bars, for an empty clip that many bars long; notes, "
                ".notes text as write_clip takes it; linked_to, a clip whose .notes file it shares, so editing either edits both; or "
                "copy_of, a clip whose notes it copies into a file of its own. Clips on a track can't overlap. Hocket makes the new "
-               "clip's ID and file name unless you give them; the result names them.",
+               "clip's ID and file name unless you give them; the result names them, and says what write_clip's would: whether "
+               "notes text was stored as sent, and on a drums track the notes its drum map doesn't name or its kit can't play.",
                R"({
                     "type": "object",
                     "properties": {

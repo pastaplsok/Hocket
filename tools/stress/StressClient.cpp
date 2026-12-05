@@ -3,7 +3,10 @@
 #include "api/Protocol.h"
 #include "api/TokenFile.h"
 
+#include "core/notes/NotesSyntax.h"
+
 #include <algorithm>
+#include <optional>
 #include <sstream>
 #include <thread>
 
@@ -68,6 +71,20 @@ namespace
         return result;
     }
 
+    // The song's time signature, from the overview's first line: "Tempo 120 BPM, 6/8 (a beat is ...". A clip's
+    // positions count its beats (SPEC §4.4), so the clip is read and written in it.
+    std::optional<notes::Meter> meterIn (const std::string& overview)
+    {
+        const auto at = overview.find ("BPM, ");
+
+        if (at == std::string::npos)
+            return {};
+
+        const auto start = at + 5;
+        const auto end = overview.find_first_of (" .(\n", start);
+        return notes::parseMeter (overview.substr (start, end == std::string::npos ? std::string::npos : end - start)).value;
+    }
+
     double percentile (std::vector<double> values, double fraction)
     {
         if (values.empty())
@@ -106,7 +123,7 @@ std::string connect (api::Client& client, const std::filesystem::path& tokenFile
     return {};
 }
 
-std::string rewriteText (const notes::Clip& original, int index, int count, bool vary)
+std::string rewriteText (const notes::Clip& original, int index, int count, bool vary, notes::Meter meter)
 {
     auto clip = original;
     clip.header.insert (clip.header.begin(), " hocket-stress: rewrite " + std::to_string (index + 1) + " of " + std::to_string (count));
@@ -115,7 +132,7 @@ std::string rewriteText (const notes::Clip& original, int index, int count, bool
         for (auto& note : clip.notes)
             note.pitch += note.pitch + 12 <= 127 ? 12 : -12;
 
-    return notes::write (clip);
+    return notes::write (clip, meter);
 }
 
 Report run (api::Client& client, const Options& options)
@@ -130,8 +147,17 @@ Report run (api::Client& client, const Options& options)
         return report;
     }
 
+    const auto overview = callTool (client, "get_project_overview", Json::object(), options.replyTimeout);
+    const auto meter = overview.ok ? meterIn (overview.blocks.front()) : std::nullopt;
+
+    if (! meter)
+    {
+        report.error = "couldn't read the song's time signature from get_project_overview: " + firstLine (overview.blocks.front());
+        return report;
+    }
+
     const auto& originalText = read.blocks[1];
-    const auto original = notes::parse (originalText);
+    const auto original = notes::parse (originalText, *meter);
 
     if (! original.clip)
     {
@@ -151,7 +177,7 @@ Report run (api::Client& client, const Options& options)
         const auto sentAt = Clock::now();
         report.mostBehind = std::max (report.mostBehind, secondsBetween (due, sentAt));
 
-        const auto text = rewriteText (*original.clip, i, options.count, options.vary);
+        const auto text = rewriteText (*original.clip, i, options.count, options.vary, *meter);
         const auto result = callTool (client, "write_clip", { { "clip_id", options.clipId }, { "notes", text } }, options.replyTimeout);
 
         lastAnswer = Clock::now();

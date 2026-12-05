@@ -166,7 +166,7 @@ TEST_CASE ("hocket-stress's summary names the rewrites that weren't applied")
 //==============================================================================
 // Bug sweep area 4, finding 8 (smaller): hocket-stress read every clip in 4/4.
 
-TEST_CASE ("area 4 #9: hocket-stress reads the clip in the song's time signature" * doctest::should_fail())
+TEST_CASE ("area 4 #9: hocket-stress reads the clip in the song's time signature")
 {
     // Beat 5 of a bar is only there in a signature with more than 4 beats.
     const std::map<std::string, std::string> files { { "clips/bass.notes", "@length 1bar\n\n1.5      C2    1/8   v100\n" } };
