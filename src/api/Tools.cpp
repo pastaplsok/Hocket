@@ -1439,7 +1439,8 @@ namespace
                "spaces at its ends aside (a line without one matches any), and one after old's last note is refused. In new, a comment "
                "goes with the line beside or below it, or at the clip's end after the last line. A line's comments stay while any of its "
                "notes do; when an edit takes out its last note and adds a note at its position, they go to the new line, unless old "
-               "gave them, when new decides. The result names each comment an edit keeps that way or takes away. Edits apply in "
+               "gave them, when new decides, and a trailing comment new gives there replaces the line's. The result names each comment "
+               "an edit keeps, replaces or takes away. Edits apply in "
                "order, all or none, and the result is write_clip's. If a note isn't found, the result shows the clip's lines in its bar "
                "now; if it's found with another length, velocity or comment, its line as it was before the edit. To change @length, use write_clip.",
                R"({

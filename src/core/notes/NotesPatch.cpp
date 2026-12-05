@@ -300,23 +300,17 @@ namespace
         }
     };
 
-    // Comments merged as the writer merges a line's: leading ones in order,
-    // trailing ones joined with "; ".
+    // A replaced line's comments on the new note that takes them: full-line
+    // ones above its own, and a trailing one, which it takes only where new
+    // gave none there. Its own are left as new wrote them.
     void prependComments (Comments& into, const Comments& carried)
     {
         auto leading = carried.leading;
         leading.insert (leading.end(), into.leading.begin(), into.leading.end());
         into.leading = std::move (leading);
 
-        std::vector<std::string> trailing;
-
-        if (auto text = comparable (carried.trailing); ! text.empty())
-            trailing.push_back (std::move (text));
-
-        if (auto text = comparable (into.trailing); ! text.empty())
-            trailing.push_back (std::move (text));
-
-        into.trailing = trailing.empty() ? std::nullopt : std::optional<std::string> (" " + join (trailing, "; "));
+        if (carried.trailing)
+            into.trailing = carried.trailing;
     }
 }
 
@@ -446,9 +440,12 @@ PatchResult patch (const Clip& clip, std::span<const PatchEdit> edits, Meter met
         }
 
         // A line old emptied keeps its comments on the first note new adds at
-        // its place, unless old gave them: then new decides. The rest go, and
-        // the summary names them, unless new gives them again there.
+        // its place, unless old gave them: then new decides. A trailing
+        // comment new gives there replaces the line's. The rest go. The
+        // summary names each kept, replaced or taken away, unless new gives
+        // it again there.
         NamedComments kept;
+        NamedComments replaced;
         NamedComments takenAway;
         std::set<Ticks> keptAt;
         std::map<std::size_t, Comments> carried; // by the note in working that takes them
@@ -497,15 +494,22 @@ PatchResult patch (const Clip& clip, std::span<const PatchEdit> edits, Meter met
                 }
             }
 
+            // A trailing comment new gives there replaces the line's; without
+            // one, the line's carries over as the full-line ones do.
             if (! trailing.empty())
             {
-                if (target && ! line.given.trailing)
+                if (! newTrailing.empty())
+                {
+                    if (std::ranges::find (newTrailing, trailing) == newTrailing.end())
+                        replaced.add ({ " " + trailing }, atEnd);
+                }
+                else if (target && ! line.given.trailing)
                 {
                     carried[*target].trailing = carried[*target].trailing ? " " + trimmed (*carried[*target].trailing) + "; " + trailing : " " + trailing;
                     kept.add ({ " " + trailing }, atEnd);
                     keptAt.insert (line.key.start);
                 }
-                else if (std::ranges::find (newTrailing, trailing) == newTrailing.end())
+                else
                 {
                     takenAway.add ({ " " + trailing }, atEnd);
                 }
@@ -522,6 +526,9 @@ PatchResult patch (const Clip& clip, std::span<const PatchEdit> edits, Meter met
 
         if (! kept.items.empty())
             said.push_back ("keeping " + kept.text() + " on the new line" + (keptAt.size() == 1 ? "" : "s") + " there");
+
+        if (! replaced.items.empty())
+            said.push_back ("replacing " + replaced.text());
 
         if (! takenAway.items.empty())
             said.push_back ("taking away " + takenAway.text());

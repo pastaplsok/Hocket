@@ -779,11 +779,19 @@ TEST_CASE ("review 3: a line's comments go to a note the same edit adds at its p
         CHECK (hasText (result.summary, "'# root'"));
     }
 
-    SUBCASE ("at the same position with another length, among new's own comments")
+    SUBCASE ("at the same position with another length, among new's own comments: new's trailing one replaces the line's")
     {
         const auto result = patchText (stored, { oldAndNew ("1.1 C3 1/4 v100", "# new\n1.1 E3 1/8 v90  # third") });
         REQUIRE (result.error.empty());
-        CHECK (result.text == "@length 1bar\n\n# keep me\n# new\n1.1      E3    1/8   v90  # root; third\n1.2      D3    1/4   v100\n");
+        CHECK (result.text == "@length 1bar\n\n# keep me\n# new\n1.1      E3    1/8   v90  # third\n1.2      D3    1/4   v100\n");
+        CHECK (hasText (result.summary, "keeping the comment '# keep me' above 1.1 C3"));
+        CHECK (hasText (result.summary, "replacing the comment '# root' at the end of 1.1 C3"));
+
+        // The same text again replaces nothing, so isn't named.
+        const auto same = patchText (stored, { oldAndNew ("1.1 C3 1/4 v100", "1.1 C#3 1/4 v100  #root") });
+        REQUIRE (same.error.empty());
+        CHECK (same.text == "@length 1bar\n\n# keep me\n1.1      C#3   1/4   v100  #root\n1.2      D3    1/4   v100\n");
+        CHECK_FALSE (hasText (same.summary, "root"));
     }
 
     SUBCASE ("old gave the full-line one: new decides it, and the trailing one, not given, stays")

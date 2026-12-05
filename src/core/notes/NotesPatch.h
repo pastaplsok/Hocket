@@ -35,10 +35,11 @@ namespace hocket::notes
     // spaces at its ends. A comment stays with its line while any of that
     // line's notes remain. When an edit takes out a line's last note and its
     // new adds a note at the line's position, the line's comments go to the
-    // first such note, unless old gave them: then new decides. The summary
-    // names each comment an edit keeps that way or takes away. In new, a
-    // full-line comment goes above the line after it, or at the clip's end
-    // after the last. The clip that results still has to be checked as
-    // write_clip checks any clip.
+    // first such note, unless old gave them: then new decides; a trailing
+    // comment new gives at the position replaces the line's. The summary
+    // names each comment an edit keeps that way, replaces or takes away. In
+    // new, a full-line comment goes above the line after it, or at the
+    // clip's end after the last. The clip that results still has to be
+    // checked as write_clip checks any clip.
     PatchResult patch (const Clip& clip, std::span<const PatchEdit> edits, Meter meter, const DrumMap* drumMap);
 }
