@@ -544,8 +544,7 @@ TEST_CASE ("loading and --watch ignore .hocket/ and unused/")
     CHECK (project::write (loaded (saved.folder)) == project::write (project));
 }
 
-TEST_CASE ("review #4: a kept save names its author without a session number, which means nothing once Hocket restarts"
-           * doctest::should_fail())
+TEST_CASE ("review #4: a kept save names its author without a session number, which means nothing once Hocket restarts")
 {
     // PR #4's review (2026-12-05): sessions are numbered afresh each time
     // Hocket runs, so a save kept as "Claude (my-song, session 2)" would name

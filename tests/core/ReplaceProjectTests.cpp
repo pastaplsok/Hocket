@@ -301,7 +301,7 @@ TEST_CASE ("a save's name is one line of text")
         CAPTURE (name);
         const auto result = bus.save ({ name }, lee);
         CHECK_FALSE (result.ok);
-        CHECK (testing::contains (result.message, "didn't save: a save's name is one line of text, 1 to 100 bytes with no control characters"));
+        CHECK (testing::contains (result.message, "didn't save: a save's name is one line of text, 1 to 100 bytes, with no control characters and none that's invisible or changes the text's direction, like a zero-width space"));
     }
 
     CHECK (storage.saves.empty());

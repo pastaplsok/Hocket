@@ -556,7 +556,7 @@ TEST_CASE ("review #9: the API's errors quote a bad value cut to a few dozen cha
 //==============================================================================
 // Findings 1, 3 and 4: names.
 
-TEST_CASE ("review #1: hello refuses a name or label that hides a character, or has a space at either end" * doctest::should_fail())
+TEST_CASE ("review #1: hello refuses a name or label that hides a character, or has a space at either end")
 {
     Fixture fixture;
 
@@ -572,8 +572,7 @@ TEST_CASE ("review #1: hello refuses a name or label that hides a character, or 
     CHECK (contains (shown, "invisible"));
 }
 
-TEST_CASE ("review #3: sessions are numbered by names compared as history's author filter compares them, ignoring case"
-           * doctest::should_fail())
+TEST_CASE ("review #3: sessions are numbered by names compared as history's author filter compares them, ignoring case")
 {
     Fixture fixture;
 
@@ -585,8 +584,7 @@ TEST_CASE ("review #3: sessions are numbered by names compared as history's auth
     CHECK (fixture.hello ("you\xEF\xB8\x8F", "s6").second.starts_with ("refused: "));
 }
 
-TEST_CASE ("review #4: a session keeps every label it has used, so no later session can show as its earlier entries do"
-           * doctest::should_fail())
+TEST_CASE ("review #4: a session keeps every label it has used, so no later session can show as its earlier entries do")
 {
     Fixture fixture;
     const auto [reader, readerShown] = fixture.hello ("Reader", "r");

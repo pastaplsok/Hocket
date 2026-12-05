@@ -45,7 +45,7 @@ TEST_CASE ("a track's name says what's wrong with it")
     CHECK_FALSE (trackNameProblem ("Bass \"low\" — main"));
     CHECK_FALSE (trackNameProblem (std::string (maxTrackNameLength, 'a')));
 
-    CHECK (trackNameProblem ("") == "a track's name is one line of text, 1 to 100 bytes with no control characters, e.g. \"Bass\"; this one is empty");
+    CHECK (trackNameProblem ("") == "a track's name is one line of text, 1 to 100 bytes, with no control characters and none that's invisible or changes the text's direction, like a zero-width space, e.g. \"Bass\"; this one is empty");
     CHECK (contains (*trackNameProblem (std::string (101, 'a')), "; this one is 101 bytes long"));
     CHECK (contains (*trackNameProblem ("a\r\nb"), "; this one has a line break"));
     CHECK (contains (*trackNameProblem ("a\tb"), "; this one has a tab"));

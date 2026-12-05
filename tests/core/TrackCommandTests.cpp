@@ -172,9 +172,9 @@ TEST_CASE ("add a track: every refusal says what's wrong")
 
     checkRefused (bus, AddTrack { "audio", "Vox", {}, {}, {} }, "add a track: \"audio\" tracks aren't supported yet; so far there are \"midi\" and \"drums\" tracks");
     checkRefused (bus, AddTrack { "midi", "", {}, {}, {} },
-                  "add a track: a track's name is one line of text, 1 to 100 bytes with no control characters, e.g. \"Bass\"; this one is empty");
+                  "add a track: a track's name is one line of text, 1 to 100 bytes, with no control characters and none that's invisible or changes the text's direction, like a zero-width space, e.g. \"Bass\"; this one is empty");
     checkRefused (bus, AddTrack { "midi", "Two\nlines", {}, {}, {} },
-                  "add a track: a track's name is one line of text, 1 to 100 bytes with no control characters, e.g. \"Bass\"; this one has a line break");
+                  "add a track: a track's name is one line of text, 1 to 100 bytes, with no control characters and none that's invisible or changes the text's direction, like a zero-width space, e.g. \"Bass\"; this one has a line break");
     checkRefused (bus, AddTrack { "midi", "Pad", "clp-pad", {}, {} }, "add a track: 'clp-pad' is a clip ID; a track ID starts with 'trk-', e.g. 'trk-bass'");
     checkRefused (bus, AddTrack { "midi", "Pad", "trk-bass", {}, {} },
                   "add a track: ID 'trk-bass' is already used by track 'trk-bass' (\"Bass\"); IDs are unique across the project, so choose another, "
@@ -253,7 +253,7 @@ TEST_CASE ("rename a track")
     CHECK (same.message == "trk-bass is already called \"Sub bass\", so nothing changed and no history entry was added");
 
     checkRefused (bus, RenameTrack { "trk-bass", std::string (101, 'a') },
-                  "rename trk-bass: a track's name is one line of text, 1 to 100 bytes with no control characters, e.g. \"Bass\"; this one is 101 bytes long");
+                  "rename trk-bass: a track's name is one line of text, 1 to 100 bytes, with no control characters and none that's invisible or changes the text's direction, like a zero-width space, e.g. \"Bass\"; this one is 101 bytes long");
     checkRefused (bus, RenameTrack { "trk-nope", "X" }, "rename a track: there's no track 'trk-nope'; the tracks are 'trk-bass', 'trk-lead'");
 
     REQUIRE (bus.undo (claude, UndoScope::callersOwn).ok);

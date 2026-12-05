@@ -99,11 +99,16 @@ namespace
     }
 
     // Names end up in messages, the history and the log, which list one
-    // entry per line: one line of text, as a track's name is (SPEC §4.4).
+    // entry per line: one line of text, as a track's name is (SPEC §4.4),
+    // and nothing hidden in it, so no client can pass for another, or for
+    // the person, by a character no one sees (SPEC §3.1).
     bool isPlainText (std::string_view text, std::size_t maxLength)
     {
         return project::isAuthorNameText (text, maxLength);
     }
+
+    constexpr std::string_view nameRule = "with no space at either end, and no control character or invisible one, like a zero-width space "
+                                          "or a direction mark";
 
     struct HelloError
     {
@@ -168,7 +173,7 @@ namespace
 
         if (! isPlainText (author.name, maxNameLength))
             return HelloError { invalidParams, "hello needs \"client\": the client's name as people should see it in the history, e.g. \"Claude\" "
-                                               "(one line of text, 1 to 64 bytes: no control characters or line breaks)" };
+                                               "(one line of text, 1 to 64 bytes, " + std::string (nameRule) + ")" };
 
         // History's words for the reader and for everyone else (SPEC §3.1).
         if (commands::isReservedName (author.name))
@@ -176,13 +181,13 @@ namespace
                                                    + ": history calls the reader \"you\" and everyone else \"others\", so no client may be named either. "
                                                      "Use the client's own name, e.g. \"Claude\"" };
 
-        if (! isPlainText (author.session, maxSessionLength))
+        if (! project::isOneLineText (author.session, maxSessionLength))
             return HelloError { invalidParams, "hello needs \"session\": an ID that stays the same for the client's whole session, "
                                                "across reconnects (one line of text, 1 to 128 bytes: no control characters or line breaks)" };
 
         if (params.contains ("label") && ! (params.at ("label").is_string() && (author.label.empty() || isPlainText (author.label, maxNameLength))))
             return HelloError { invalidParams, "hello's \"label\" is optional, and tells two clients with the same name apart, e.g. \"drums\" "
-                                               "(one line of text, up to 64 bytes: no control characters or line breaks)" };
+                                               "(one line of text, up to 64 bytes, " + std::string (nameRule) + ")" };
 
         return {};
     }
@@ -354,13 +359,14 @@ Reply Handler::handleRequest (int connectionId, std::string_view message)
         }
 
         // Shown apart from every other session, and from the person at the DAW (SPEC §3.1).
-        author.label = labelFor (author);
+        author.number = numberFor (author);
         auto* client = findClient (author);
 
         if (client == nullptr)
             client = &clients.emplace_back (Client { author });
 
         client->author.label = author.label;
+        client->author.number = author.number;
         client->lastRequest = options.now();
         ++client->connections;
         connection->second = author;
@@ -469,31 +475,31 @@ void Handler::interrupt (Client& client, const std::string& when, const std::str
     log (commands::displayName (client.author) + ": " + result.message + " (" + reason + ")");
 }
 
-std::string Handler::labelFor (const commands::Author& author)
+int Handler::numberFor (const commands::Author& author)
 {
     const auto same = [&author] (const Named& named) { return named.name == author.name && named.session == author.session; };
 
-    if (const auto earlier = std::ranges::find_if (named, same); earlier != named.end() && earlier->given == author.label)
-        return earlier->label;
+    if (const auto earlier = std::ranges::find_if (named, [&same, &author] (const Named& other) { return same (other) && other.label == author.label; });
+        earlier != named.end())
+        return earlier->number;
 
-    // Whether another session, or the person, already shows as the author would with this label.
-    const auto taken = [this, &author, &same] (const std::string& label)
+    // Whether another session, or the person, shows as the author would with this number.
+    const auto taken = [this, &author, &same] (int number)
     {
-        const auto shown = commands::displayName ({ author.name, author.session, label });
+        const auto shown = commands::nameKey (commands::displayName ({ author.name, author.session, author.label, number }));
 
-        return shown == options.localUser
+        return shown == commands::nameKey (options.localUser)
             || std::ranges::any_of (named, [&same, &shown] (const Named& other)
-                                    { return ! same (other) && commands::displayName ({ other.name, other.session, other.label }) == shown; });
+                                    { return ! same (other) && commands::nameKey (commands::displayName ({ other.name, other.session, other.label, other.number })) == shown; });
     };
 
-    auto label = author.label;
+    auto number = 0;
 
-    for (int number = 2; taken (label); ++number)
-        label = (author.label.empty() ? "" : author.label + ", ") + "session " + std::to_string (number);
+    while (taken (number))
+        number = number == 0 ? 2 : number + 1;
 
-    std::erase_if (named, same);
-    named.push_back ({ author.name, author.session, author.label, label });
-    return label;
+    named.push_back ({ author.name, author.session, author.label, number });
+    return number;
 }
 
 Handler::Client* Handler::findClient (const commands::Author& author)

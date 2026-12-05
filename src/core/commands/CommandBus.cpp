@@ -1,4 +1,5 @@
 #include "core/commands/CommandBus.h"
+#include "core/Utf8.h"
 #include "core/commands/Planning.h"
 #include "core/notes/NotesSyntax.h"
 #include "core/project/Rules.h"
@@ -42,6 +43,16 @@ namespace
     };
 }
 
+namespace
+{
+    // "; this one has U+200B, which is invisible ...", or nothing, to end a message about a name.
+    std::string hiddenNote (std::string_view name)
+    {
+        const auto note = project::hiddenCharacterNote (name, true);
+        return note ? "; " + *note : std::string();
+    }
+}
+
 std::string displayName (const Author& author)
 {
     const auto number = author.number >= 2 ? "session " + std::to_string (author.number) : std::string();
@@ -51,12 +62,29 @@ std::string displayName (const Author& author)
 
 std::string nameForSaves (const Author& author)
 {
-    return displayName (author);
+    return displayName ({ author.name, author.session, author.label });
 }
 
 std::string nameKey (std::string_view name)
 {
-    std::string key (name);
+    std::string key;
+
+    for (std::size_t i = 0; i < name.size();)
+    {
+        const auto character = utf8::characterAt (name, i);
+        const auto length = character ? character->length : 1;
+
+        // A variation selector changes how the character before it looks:
+        // after a letter, nothing shows.
+        const auto selector = character
+                           && ((character->codePoint >= 0xFE00 && character->codePoint <= 0xFE0F)
+                               || (character->codePoint >= 0xE0100 && character->codePoint <= 0xE01EF));
+
+        if (! selector)
+            key += name.substr (i, length);
+
+        i += length;
+    }
 
     for (auto& c : key)
         if (c >= 'A' && c <= 'Z')
@@ -552,8 +580,9 @@ Result CommandBus::beginTransaction (const Author& author, const std::string& na
 
     // The name goes into the history, which tools list one entry per line, and the log.
     if (! project::isNameText (name, maxTransactionNameLength))
-        return { false, "a transaction's name is one line of text, 1 to " + std::to_string (maxTransactionNameLength)
-                            + " bytes with no control characters, e.g. \"wrote bridge\"; it becomes the history entry's name" };
+        return { false, "a transaction's name is one line of text, 1 to " + std::to_string (maxTransactionNameLength) + " bytes, with no control characters and "
+                            + std::string (project::nameCharactersRule) + ", e.g. \"wrote bridge\"; it becomes the history entry's name"
+                            + hiddenNote (name) };
 
     if (transaction)
     {
@@ -781,8 +810,9 @@ SaveResult CommandBus::save (const Save& request, const Author& author)
 
     // It names the save in the list of kept saves, one per line, and the folder it's kept in.
     if (! request.name.empty() && ! project::isNameText (request.name, maxSaveNameLength))
-        return { false, "didn't save: a save's name is one line of text, 1 to " + std::to_string (maxSaveNameLength)
-                            + " bytes with no control characters, e.g. \"before the bridge experiment\"" };
+        return { false, "didn't save: a save's name is one line of text, 1 to " + std::to_string (maxSaveNameLength) + " bytes, with no control characters and "
+                            + std::string (project::nameCharactersRule) + ", e.g. \"before the bridge experiment\""
+                            + hiddenNote (request.name) };
 
     if (storage == nullptr)
         return { false, "can't save: this session has no project folder to save to" };

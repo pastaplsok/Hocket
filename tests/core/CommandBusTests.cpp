@@ -439,7 +439,7 @@ TEST_CASE ("transaction misuse gets clear errors")
 TEST_CASE ("a transaction's name is one line of text, at most 100 bytes")
 {
     CommandBus bus (makeProject());
-    const auto refusal = "a transaction's name is one line of text, 1 to 100 bytes with no control characters, e.g. \"wrote bridge\"; "
+    const auto refusal = "a transaction's name is one line of text, 1 to 100 bytes, with no control characters and none that's invisible or changes the text's direction, like a zero-width space, e.g. \"wrote bridge\"; "
                          "it becomes the history entry's name";
 
     // The history lists one entry per line, so a name can't break that.

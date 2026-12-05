@@ -191,7 +191,8 @@ namespace
     std::string userNameProblem (const std::string& name)
     {
         if (! hocket::project::isAuthorNameText (name, 64))
-            return "--user: a name is one line of text, 1 to 64 bytes, with no control characters or line breaks, e.g. \"Lee\"";
+            return "--user: a name is one line of text, 1 to 64 bytes, with no space at either end and no control character or invisible one, "
+                   "like a zero-width space, e.g. \"Lee\"";
 
         if (hocket::commands::isReservedName (name))
             return "--user: history calls the reader \"you\" and everyone else \"others\", so neither can be a name; use your own, e.g. \"Lee\"";

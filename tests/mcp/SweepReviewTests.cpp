@@ -269,7 +269,7 @@ TEST_CASE ("review: sessions are numbered across a bridge's restart, and afresh 
 //==============================================================================
 // Findings 1, 8 and 9 in the bridge.
 
-TEST_CASE ("review #1: the bridge takes invisible characters and spaces at either end out of a client's own name" * doctest::should_fail())
+TEST_CASE ("review #1: the bridge takes invisible characters and spaces at either end out of a client's own name")
 {
     CHECK (mcp::authorName ("Cursor\xE2\x80\x8B") == "Cursor");
     CHECK (mcp::authorName (" \xE2\x80\xAE" "Cursor ") == "Cursor");

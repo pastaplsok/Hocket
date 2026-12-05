@@ -56,7 +56,7 @@ namespace
 // Findings 1, 3 and 4: names. One that hides nothing, compared as history's
 // author filter compares, numbered once per label a session has used.
 
-TEST_CASE ("review #1: an author's name or label hides nothing: no invisible characters, and no space at either end" * doctest::should_fail())
+TEST_CASE ("review #1: an author's name or label hides nothing: no invisible characters, and no space at either end")
 {
     for (const auto& [what, character] : invisible)
     {
@@ -84,7 +84,7 @@ TEST_CASE ("review #1: an author's name or label hides nothing: no invisible cha
     CHECK (project::authorNameText ("Lee\xE2\x80\x8B Smith\xE2\x80\xAE ", 64) == "Lee Smith");
 }
 
-TEST_CASE ("review #1: track, save and transaction names refuse invisible and direction-changing characters, and keep the joiners" * doctest::should_fail())
+TEST_CASE ("review #1: track, save and transaction names refuse invisible and direction-changing characters, and keep the joiners")
 {
     for (const auto& [what, character] : invisible)
     {
@@ -116,7 +116,7 @@ TEST_CASE ("review #1: track, save and transaction names refuse invisible and di
     CHECK (contains (saved.message, "invisible"));
 }
 
-TEST_CASE ("review #1: a project.json whose track name hides a character doesn't load, saying where" * doctest::should_fail())
+TEST_CASE ("review #1: a project.json whose track name hides a character doesn't load, saying where")
 {
     const auto json = R"({ "format": "hocket-project", "formatVersion": 0, "tempo": 120, "timeSignature": "4/4", "tracks": [ )"
                       R"({ "id": "trk-bass", "name": "Bass)" "\xE2\x80\x8B" R"(", "type": "midi", "volume": "0dB", "pan": "C", "mute": false, )"
@@ -128,8 +128,7 @@ TEST_CASE ("review #1: a project.json whose track name hides a character doesn't
     CHECK (contains (project::formatDiagnostic (loaded.errors.front()), "invisible"));
 }
 
-TEST_CASE ("review #3: names are compared as history's author filter compares them, whatever their case or variation selectors"
-           * doctest::should_fail())
+TEST_CASE ("review #3: names are compared as history's author filter compares them, whatever their case or variation selectors")
 {
     CHECK (nameKey ("LEE") == nameKey ("Lee"));
     CHECK (nameKey ("Claude (My-Song)") == nameKey ("claude (my-song)"));
@@ -140,7 +139,7 @@ TEST_CASE ("review #3: names are compared as history's author filter compares th
     CHECK_FALSE (isReservedName ("yours"));
 }
 
-TEST_CASE ("review #4: a session's number is part of its display name, but not of the name its saves are kept under" * doctest::should_fail())
+TEST_CASE ("review #4: a session's number is part of its display name, but not of the name its saves are kept under")
 {
     const Author second { "Claude", "s2", "my-song", 2 };
     const Author unlabelled { "Claude", "s3", "", 3 };

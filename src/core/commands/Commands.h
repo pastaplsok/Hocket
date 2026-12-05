@@ -312,7 +312,9 @@ namespace hocket::commands
 
     // What two names are compared by, wherever names are matched: history's
     // author filter, the reserved names, and numbering sessions that would
-    // show the same (SPEC §3.1). Letters' case doesn't count.
+    // show the same (SPEC §3.1). Neither letters' case nor variation
+    // selectors count. Names keep confusion out, not anyone with the token:
+    // look-alike letters from other alphabets aren't matched.
     std::string nameKey (std::string_view name);
 
     // "you" and "others", as nameKey compares them: history's words for the
