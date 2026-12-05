@@ -253,6 +253,14 @@ std::string moveFile (const std::filesystem::path& from, const std::filesystem::
     return {};
 }
 
+std::string removeFile (const std::filesystem::path& file)
+{
+    if (! DeleteFileW (file.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND)
+        return lastErrorMessage();
+
+    return {};
+}
+
 bool longPathsEnabled()
 {
     // In ntdll since Windows 10 1607; true only when both the manifest and

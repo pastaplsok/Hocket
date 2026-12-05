@@ -1159,7 +1159,7 @@ commands::SaveResult ProjectFolder::save (const project::Project& project, const
     // files on disk are the session's then, so they're the version's.
     const auto projectChanged = ! pending.empty();
     const auto now = std::chrono::floor<std::chrono::seconds> (clock());
-    auto info = commands::SaveInfo { now, commands::displayName (author), request.name };
+    auto info = commands::SaveInfo { now, commands::nameForSaves (author), request.name };
 
     if (! projectChanged && ! request.name.empty())
     {
@@ -1320,7 +1320,7 @@ commands::SaveResult ProjectFolder::save (const project::Project& project, const
     // (finishInterruptedSave). It's written beside its place and then put
     // there, so it's whole or not there at all.
     {
-        Marker saving { commands::displayName (author), now, result.kept ? result.kept->folder : std::string() };
+        Marker saving { commands::nameForSaves (author), now, result.kept ? result.kept->folder : std::string() };
 
         for (const auto& file : pending)
             saving.files.push_back ({ file.file, file.stamp, file.written });

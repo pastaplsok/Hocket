@@ -59,15 +59,6 @@ namespace
         return std::string (text);
     }
 
-    std::string lowercase (std::string text)
-    {
-        for (auto& c : text)
-            if (c >= 'A' && c <= 'Z')
-                c = static_cast<char> (c - 'A' + 'a');
-
-        return text;
-    }
-
     // As in .notes: "1bar", "4bars"
     std::string lengthText (int bars)
     {
@@ -1262,8 +1253,8 @@ namespace
             if (*author == "others")
                 return entry.author != call.caller;
 
-            const auto wanted = lowercase (*author);
-            return lowercase (commands::displayName (entry.author)) == wanted || lowercase (commands::nameFor (entry.author, call.caller)) == wanted;
+            const auto wanted = commands::nameKey (*author);
+            return commands::nameKey (commands::displayName (entry.author)) == wanted || commands::nameKey (commands::nameFor (entry.author, call.caller)) == wanted;
         };
 
         for (const auto& entry : all)

@@ -44,7 +44,25 @@ namespace
 
 std::string displayName (const Author& author)
 {
-    return author.label.empty() ? author.name : author.name + " (" + author.label + ")";
+    const auto number = author.number >= 2 ? "session " + std::to_string (author.number) : std::string();
+    const auto inBrackets = author.label.empty() ? number : number.empty() ? author.label : author.label + ", " + number;
+    return inBrackets.empty() ? author.name : author.name + " (" + inBrackets + ")";
+}
+
+std::string nameForSaves (const Author& author)
+{
+    return displayName (author);
+}
+
+std::string nameKey (std::string_view name)
+{
+    std::string key (name);
+
+    for (auto& c : key)
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<char> (c - 'A' + 'a');
+
+    return key;
 }
 
 bool isReservedName (std::string_view name)
@@ -55,13 +73,8 @@ bool isReservedName (std::string_view name)
     while (! name.empty() && name.back() == ' ')
         name.remove_suffix (1);
 
-    std::string lower (name);
-
-    for (auto& c : lower)
-        if (c >= 'A' && c <= 'Z')
-            c = static_cast<char> (c - 'A' + 'a');
-
-    return lower == "you" || lower == "others";
+    const auto key = nameKey (name);
+    return key == "you" || key == "others";
 }
 
 std::string nameFor (const Author& author, const Author& reader)
@@ -538,7 +551,7 @@ Result CommandBus::beginTransaction (const Author& author, const std::string& na
         return { false, "a transaction needs a name that says what it does, e.g. \"wrote bridge\"; it becomes the undo step's name" };
 
     // The name goes into the history, which tools list one entry per line, and the log.
-    if (! project::isOneLineText (name, maxTransactionNameLength))
+    if (! project::isNameText (name, maxTransactionNameLength))
         return { false, "a transaction's name is one line of text, 1 to " + std::to_string (maxTransactionNameLength)
                             + " bytes with no control characters, e.g. \"wrote bridge\"; it becomes the history entry's name" };
 
@@ -767,7 +780,7 @@ SaveResult CommandBus::save (const Save& request, const Author& author)
         return { false, "saving needs an author, e.g. \"Lee\" or \"Claude\"" };
 
     // It names the save in the list of kept saves, one per line, and the folder it's kept in.
-    if (! request.name.empty() && ! project::isOneLineText (request.name, maxSaveNameLength))
+    if (! request.name.empty() && ! project::isNameText (request.name, maxSaveNameLength))
         return { false, "didn't save: a save's name is one line of text, 1 to " + std::to_string (maxSaveNameLength)
                             + " bytes with no control characters, e.g. \"before the bridge experiment\"" };
 

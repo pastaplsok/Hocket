@@ -222,14 +222,6 @@ function Send-Request ([string] $Method, $Params) {
     return $bridge.StandardOutput.ReadLine() | ConvertFrom-Json
 }
 
-# read_clip's text, exactly as stored. It throws if read_clip fails, so a failed
-# read can never pass for a text in a comparison.
-function Read-Clip ([string] $Clip) {
-    $read = Invoke-Tool 'read_clip' @{ clip_id = $Clip }
-    if ($read.IsError -or $read.Blocks.Count -lt 2) { throw "read_clip $Clip failed: $($read.Text)" }
-    return $read.Blocks[1]
-}
-
 function Invoke-Tool ([string] $Tool, $Arguments = @{}) {
     $reply = Send-Request 'tools/call' @{ name = $Tool; arguments = $Arguments }
     return [pscustomobject] @{

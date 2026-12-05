@@ -3,6 +3,7 @@ add_executable(hocket_api_tests
     HandlerTests.cpp
     ProtocolTests.cpp
     ServerTests.cpp
+    SweepReviewTests.cpp
     TextChangesTests.cpp
     TokenFileTests.cpp)
 

@@ -29,7 +29,8 @@ add_executable(hocket_engine_tests
     StackSampler.cpp
     StackSampler.h
     StressTests.cpp
-    StructureSyncTests.cpp)
+    StructureSyncTests.cpp
+    SweepReviewTests.cpp)
 
 target_link_libraries(hocket_engine_tests PRIVATE hocket_engine hocket_platform doctest::doctest)
 

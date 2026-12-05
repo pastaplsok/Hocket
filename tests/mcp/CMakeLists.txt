@@ -1,6 +1,7 @@
 add_executable(hocket_mcp_tests
     BridgeTests.cpp
-    BugSweepTests.cpp)
+    BugSweepTests.cpp
+    SweepReviewTests.cpp)
 
 target_link_libraries(hocket_mcp_tests PRIVATE hocket_bridge hocket_api hocket_platform doctest::doctest_with_main)
 target_include_directories(hocket_mcp_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests")

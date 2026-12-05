@@ -115,6 +115,21 @@ std::string oneLineText (std::string_view text, std::size_t maxBytes)
     return fitted;
 }
 
+bool isNameText (std::string_view text, std::size_t maxBytes)
+{
+    return isOneLineText (text, maxBytes);
+}
+
+bool isAuthorNameText (std::string_view text, std::size_t maxBytes)
+{
+    return isOneLineText (text, maxBytes);
+}
+
+std::string authorNameText (std::string_view text, std::size_t maxBytes)
+{
+    return oneLineText (text, maxBytes);
+}
+
 //==============================================================================
 std::string_view idPrefix (IdKind kind)
 {
@@ -202,7 +217,7 @@ std::string unusedId (const Project& project, IdKind kind, std::string_view word
 //==============================================================================
 std::optional<std::string> trackNameProblem (std::string_view name)
 {
-    if (isOneLineText (name, maxTrackNameLength))
+    if (isNameText (name, maxTrackNameLength))
         return {};
 
     std::string what;

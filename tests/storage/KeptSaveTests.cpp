@@ -543,3 +543,25 @@ TEST_CASE ("loading and --watch ignore .hocket/ and unused/")
     project.notesFiles["clips/bass.notes"] = *notes::parse ("@length 4bars\n").clip;
     CHECK (project::write (loaded (saved.folder)) == project::write (project));
 }
+
+TEST_CASE ("review #4: a kept save names its author without a session number, which means nothing once Hocket restarts"
+           * doctest::should_fail())
+{
+    // PR #4's review (2026-12-05): sessions are numbered afresh each time
+    // Hocket runs, so a save kept as "Claude (my-song, session 2)" would name
+    // whichever session came second in some later run.
+    SavedProject saved;
+    const Author second { "Claude", "session-2", "my-song", 2 };
+
+    REQUIRE (saved.bus->execute (SetTempo { 100 }, second).ok);
+    REQUIRE (saved.bus->save ({}, second).ok);
+    CHECK (contains (readTextFile (saved.file (".hocket/save.json")).value_or (""), "\"author\": \"Claude (my-song)\""));
+
+    saved.now += std::chrono::hours (1);
+    REQUIRE (saved.bus->execute (SetTempo { 110 }, lee).ok);
+    const auto next = saved.bus->save ({}, lee);
+
+    REQUIRE (next.kept);
+    CHECK (next.kept->info.author == "Claude (my-song)");
+    CHECK (next.kept->folder == ".hocket/saves/2 " + folderTime (next.kept->info.time) + " Claude (my-song)");
+}

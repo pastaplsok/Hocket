@@ -3,6 +3,8 @@
 add_library(hocket_core STATIC
     Paths.cpp
     Paths.h
+    Quoting.cpp
+    Quoting.h
     Suggestions.cpp
     Suggestions.h
     Utf8.cpp

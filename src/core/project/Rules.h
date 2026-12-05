@@ -40,6 +40,21 @@ namespace hocket::project
     // like an MCP client's. Empty if nothing is left.
     std::string oneLineText (std::string_view text, std::size_t maxBytes);
 
+    // A track's, save's or transaction's name (SPEC §4.4): one line of text
+    // (isOneLineText) with no characters that are invisible or change the
+    // direction of the text around them (isInvisibleInName).
+    bool isNameText (std::string_view text, std::size_t maxBytes);
+
+    // An author's name or label (SPEC §3.1): one line of text with no
+    // invisible characters at all, and no space at either end, so that
+    // nothing in it hides from a reader.
+    bool isAuthorNameText (std::string_view text, std::size_t maxBytes);
+
+    // The text with what isAuthorNameText refuses taken out, cut at a
+    // character boundary to at most maxBytes: for a name taken from
+    // elsewhere, like an MCP client's. Empty if nothing is left.
+    std::string authorNameText (std::string_view text, std::size_t maxBytes);
+
     //==============================================================================
     enum class IdKind
     {

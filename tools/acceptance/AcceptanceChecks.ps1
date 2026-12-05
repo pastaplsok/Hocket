@@ -158,3 +158,46 @@ function Get-NoRecoveryCopyLeftResult ([string] $Check, $Written, [object[]] $Le
 
     New-Check $Check (@($Left).Count -eq 0) $(if (@($Left).Count -gt 0) { [string] $Left[0] } else { '' })
 }
+
+<#
+.SYNOPSIS
+read_clip's text, exactly as stored, through Run-Acceptance.ps1's Invoke-Tool.
+It throws if read_clip fails, so a failed read can never pass for a text in a
+comparison.
+#>
+function Read-Clip ([string] $Clip) {
+    $read = Invoke-Tool 'read_clip' @{ clip_id = $Clip }
+    if ($read.IsError -or $read.Blocks.Count -lt 2) { throw "read_clip $Clip failed: $($read.Text)" }
+    return $read.Blocks[1]
+}
+
+<#
+.SYNOPSIS
+Check-CtrlCWhileLoading.ps1's verdict: PASS, INCONCLUSIVE or FAIL, and why,
+from the Ctrl+C sender's exit code and errors, whether --play stopped within
+30 s of it, --play's log, its exit code and whether its token file was left.
+#>
+function Get-CtrlCWhileLoadingResult ([int] $SenderExitCode, [string] $SenderErrors, [bool] $StoppedInTime, [string] $Log, [int] $ExitCode, [bool] $TokenFileLeft) {
+    $stoppedLoading = $Log -match 'stopped before playing, while the kits were loading'
+    $loaded = $Log -cmatch "(?m)^Loaded kits? "
+
+    if ($SenderExitCode -ne 0) {
+        return [pscustomobject] @{ Result = 'FAIL'; Detail = "the Ctrl+C sender failed (exit code $SenderExitCode; 4 means --play never said it was loading a kit, 5 that it ended first). Its errors: $SenderErrors" }
+    }
+
+    if (-not $StoppedInTime) {
+        return [pscustomobject] @{ Result = 'FAIL'; Detail = "--play didn't stop within 30 s of the Ctrl+C" }
+    }
+
+    $clean = ($ExitCode -eq 0) -and -not $TokenFileLeft
+
+    if ($stoppedLoading -and $clean) {
+        return [pscustomobject] @{ Result = 'PASS'; Detail = 'stopped while the kit was loading; exit code 0; no token file left' }
+    }
+
+    if ($loaded -and $clean) {
+        return [pscustomobject] @{ Result = 'INCONCLUSIVE'; Detail = 'the kit had loaded before the Ctrl+C landed, so this run proves nothing (it did stop cleanly); try -SampleRate 96000' }
+    }
+
+    return [pscustomobject] @{ Result = 'FAIL'; Detail = "exit code $ExitCode; token file left: $TokenFileLeft" }
+}

@@ -190,7 +190,7 @@ namespace
     // API client's does: one line, at most 64 bytes, and not history's words.
     std::string userNameProblem (const std::string& name)
     {
-        if (! hocket::project::isOneLineText (name, 64))
+        if (! hocket::project::isAuthorNameText (name, 64))
             return "--user: a name is one line of text, 1 to 64 bytes, with no control characters or line breaks, e.g. \"Lee\"";
 
         if (hocket::commands::isReservedName (name))

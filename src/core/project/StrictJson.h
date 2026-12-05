@@ -12,6 +12,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstddef>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -35,7 +36,8 @@ namespace hocket::project
             none,
             syntax,          // not valid JSON
             tooDeep,         // nested deeper than maxJsonDepth
-            numberOutOfRange // a number past what a double holds, like 1e999
+            numberOutOfRange, // a number past what a double holds, like 1e999
+            tooManyValues     // more values than the limit the reader was given
         };
 
         std::optional<nlohmann::json> value; // set when there's no problem
@@ -45,10 +47,11 @@ namespace hocket::project
     };
 
     // Parses JSON text no deeper than maxJsonDepth, whose numbers a double
-    // holds. Never throws. Every JSON file and message Hocket reads comes
-    // through here: project.json, kit.json, the files in .hocket, the API's
-    // messages, and the bridge's.
-    JsonRead readJson (std::string_view text);
+    // holds, and with at most maxValues values (objects, arrays, strings,
+    // numbers, true, false and null; object keys aside). Never throws. Every
+    // JSON file and message Hocket reads comes through here: project.json,
+    // kit.json, the files in .hocket, the API's messages, and the bridge's.
+    JsonRead readJson (std::string_view text, std::size_t maxValues = std::numeric_limits<std::size_t>::max());
 
     // The text of a member of the outermost object, if it's a string or a
     // number, found without parsing the rest: for a request's ID in a

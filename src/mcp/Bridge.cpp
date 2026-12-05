@@ -454,7 +454,7 @@ std::string authorName (std::string_view clientName)
 
 std::string fitName (std::string_view text)
 {
-    return project::oneLineText (text, maxNameLength);
+    return project::authorNameText (text, maxNameLength);
 }
 
 std::string workingFolderName()

@@ -181,6 +181,49 @@ try {
         'PASS None left: ')
     Test-Results 'no copy ever written, none left' (Get-NoRecoveryCopyLeftResult 'None left' $null @()) @(
         'FAIL None left: no recovery copy was written in this run, so none left proves nothing')
+
+    #--------------------------------------------------------------------------
+    # PR #4's review (2026-12-05): its throwaway tests' cases that the ones
+    # above don't cover, each given output it should reject (or accept).
+    Test-Results 'CTest ran 0 of 0' (Get-TestRunResult 'The tests pass' (New-Log "${ctestHead}100% tests passed, 0 tests failed out of 0`n") 0) @(
+        'FAIL The tests pass: no tests ran; see *')
+    Test-Results "a doctest summary in a test's output, but CTest ran none" (Get-TestRunResult 'The tests pass' (New-Log "[doctest] test cases: 12 | 12 passed | 0 failed`n100% tests passed, 0 tests failed out of 0`n") 0) @(
+        'FAIL The tests pass: no tests ran; see *')
+    Test-Results 'the kit loaded, but a piece peaks above full scale' (Get-KitLoadResult (New-Log "Loaded kit 'electronic' in 41 ms`nNote: kit 'electronic': piece kick's sample peaks at +0.40 dBFS, above full scale.`n") 'electronic') @(
+        "FAIL --play loads the bundled kit before playing: *")
+    Test-Results 'a kit with a longer name loaded' (Get-KitLoadResult (New-Log "Loaded kits 'electronic-2' and 'acoustic' in 9 ms`n") 'electronic') @(
+        "FAIL --play loads the bundled kit before playing: *")
+    Test-Results 'the line in lower case' (Get-KitLoadResult (New-Log "loaded kit 'electronic' in 9 ms`n") 'electronic') @(
+        "FAIL --play loads the bundled kit before playing: *")
+    Test-Results 'the kit loaded among others, another with a problem' (Get-KitLoadResult (New-Log "Loaded kits 'acoustic' and 'electronic' in 9 ms`nNote: kit 'acoustic': piece x's sample peaks at +1.00 dBFS, above full scale.`n") 'electronic') @(
+        "PASS --play loads the bundled kit before playing: Loaded kits 'acoustic' and 'electronic' in 9 ms")
+    Test-Value 'texts differing in their line endings differ' (Test-SameText "a`r`nb" "a`nb") $false
+    Test-Value 'a failed read is no text' (Test-SameText 'x' $null) $false
+    Test-Results 'a copy written, still there' (Get-RecoveryCopyRemovedResult 'The copy goes' 'C:\copy\1' $null) @(
+        'FAIL The copy goes: still there after 3 s')
+    Test-Results 'a copy written earlier, one left' (Get-NoRecoveryCopyLeftResult 'None left' 'C:\copy\1' @('C:\copy\2')) @(
+        'FAIL None left: C:\copy\2')
+
+    # Read-Clip, with read_clip's answers made up: a failed read never passes for a text.
+    function Invoke-Tool ($Tool, $Arguments) { [pscustomobject] @{ IsError = $true; Text = "there's no clip clp-bass"; Blocks = @("there's no clip clp-bass") } }
+    Test-Value 'read_clip failed' $(try { Read-Clip 'clp-bass' | Out-Null; 'read' } catch { 'threw' }) 'threw'
+    function Invoke-Tool ($Tool, $Arguments) { [pscustomobject] @{ IsError = $false; Text = 'clip clp-bass'; Blocks = @('clip clp-bass') } }
+    Test-Value 'read_clip answered without the text' $(try { Read-Clip 'clp-bass' | Out-Null; 'read' } catch { 'threw' }) 'threw'
+    function Invoke-Tool ($Tool, $Arguments) { [pscustomobject] @{ IsError = $false; Text = 'clip clp-bass'; Blocks = @('clip clp-bass', "@length 2bars`n") } }
+    Test-Value 'read_clip answered' (Read-Clip 'clp-bass') "@length 2bars`n"
+
+    #--------------------------------------------------------------------------
+    # Finding 10: Check-CtrlCWhileLoading.ps1, when the kit couldn't be
+    # loaded, said FAIL with a reason that read like a pass.
+    $verdict = Get-CtrlCWhileLoadingResult 0 '' $true "Loading kit 'electronic'`nstopped before playing, while the kits were loading`n" 0 $false
+    Test-Value 'Ctrl+C landed while the kit loaded' $verdict.Result 'PASS'
+    $verdict = Get-CtrlCWhileLoadingResult 0 '' $true "Loading kit 'electronic'`nLoaded kit 'electronic' in 41 ms`nPlaying on Windows Audio`n" 0 $false
+    Test-Value 'the kit had loaded before the Ctrl+C' $verdict.Result 'INCONCLUSIVE'
+    $verdict = Get-CtrlCWhileLoadingResult 0 '' $true "stopped before playing, while the kits were loading`n" 1 $true
+    Test-Value 'it stopped while the kit loaded, but not cleanly' $verdict.Result 'FAIL'
+    $verdict = Get-CtrlCWhileLoadingResult 0 '' $true "Loading kit 'electronic'`nCouldn't load kit 'electronic': no samples, so its tracks are silent.`nPlaying on Windows Audio`n" 0 $false
+    Test-Value "the kit couldn't be loaded: FAIL" $verdict.Result 'FAIL'
+    Test-Value "the kit couldn't be loaded, and the reason says so" ($verdict.Detail -clike "*Couldn't load kit 'electronic'*") $true -Failing
 }
 finally {
     Remove-Item -Recurse -Force $folder -ErrorAction SilentlyContinue

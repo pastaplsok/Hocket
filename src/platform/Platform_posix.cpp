@@ -157,6 +157,14 @@ std::string moveFile (const std::filesystem::path& from, const std::filesystem::
     return {};
 }
 
+std::string removeFile (const std::filesystem::path& file)
+{
+    if (unlink (file.c_str()) != 0 && errno != ENOENT)
+        return errnoMessage();
+
+    return {};
+}
+
 bool longPathsEnabled()
 {
     return true; // no 260-character limit to lift

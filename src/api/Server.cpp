@@ -188,6 +188,11 @@ void Server::closeSilentConnections()
         connections->closeSilent (options.helloTimeout);
 }
 
+std::size_t Server::largestPassedOn() const
+{
+    return largest->load();
+}
+
 std::string Server::start()
 {
     if (! netSystemStarted)
@@ -219,8 +224,8 @@ std::string Server::start()
             });
         });
 
-        candidate->setOnConnectionCallback ([weakConnections, send, nextId = std::make_shared<std::atomic<int>> (1)] (std::weak_ptr<ix::WebSocket> socket,
-                                                                                                                    std::shared_ptr<ix::ConnectionState>)
+        candidate->setOnConnectionCallback ([weakConnections, send, largestPassedOn = largest, nextId = std::make_shared<std::atomic<int>> (1)] (
+                                                std::weak_ptr<ix::WebSocket> socket, std::shared_ptr<ix::ConnectionState>)
         {
             const auto id = nextId->fetch_add (1);
             const auto webSocket = socket.lock();
@@ -229,7 +234,7 @@ std::string Server::start()
             if (webSocket == nullptr)
                 return;
 
-            webSocket->setOnMessageCallback ([weakConnections, send, socket, id, spoke] (const ix::WebSocketMessagePtr& message)
+            webSocket->setOnMessageCallback ([weakConnections, send, largestPassedOn, socket, id, spoke] (const ix::WebSocketMessagePtr& message)
             {
                 switch (message->type)
                 {
@@ -260,11 +265,20 @@ std::string Server::start()
                     }
 
                     case ix::WebSocketMessageType::Message:
+                    {
                         spoke->store (true);
+
+                        const auto passedOn = [&largestPassedOn] (std::size_t bytes)
+                        {
+                            for (auto seen = largestPassedOn->load(); bytes > seen && ! largestPassedOn->compare_exchange_weak (seen, bytes);)
+                            {
+                            }
+                        };
 
                         // Too big to take: only its size and its start, for its ID, go to the message thread.
                         if (message->str.size() > maxMessageBytes)
                         {
+                            passedOn (std::min<std::size_t> (message->str.size(), 4096));
                             send ([weakConnections, id, bytes = message->str.size(), start = message->str.substr (0, 4096)]
                             {
                                 if (const auto shared = weakConnections.lock())
@@ -273,12 +287,14 @@ std::string Server::start()
                             break;
                         }
 
+                        passedOn (message->str.size());
                         send ([weakConnections, id, text = message->str]
                         {
                             if (const auto shared = weakConnections.lock())
                                 shared->received (id, text);
                         });
                         break;
+                    }
 
                     case ix::WebSocketMessageType::Close:
                     case ix::WebSocketMessageType::Error:

@@ -102,7 +102,7 @@ namespace
     // entry per line: one line of text, as a track's name is (SPEC §4.4).
     bool isPlainText (std::string_view text, std::size_t maxLength)
     {
-        return project::isOneLineText (text, maxLength);
+        return project::isAuthorNameText (text, maxLength);
     }
 
     struct HelloError

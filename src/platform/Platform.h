@@ -72,6 +72,10 @@ namespace hocket::platform
     // replaceFile's is, with the same caveat.
     std::string moveFile (const std::filesystem::path& from, const std::filesystem::path& to);
 
+    // Deletes a file. Returns what went wrong, or empty; a file that isn't
+    // there is gone already, so that's no error.
+    std::string removeFile (const std::filesystem::path& file);
+
     // The longest path the OS takes without long-path support: 260 UTF-16
     // units on Windows, the terminating null included.
     inline constexpr std::size_t shortPathLimit = 260;

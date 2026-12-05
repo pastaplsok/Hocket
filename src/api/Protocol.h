@@ -41,6 +41,20 @@ namespace hocket::api
     // note on every sixteenth is about 6.9 MB.
     constexpr std::size_t maxMessageBytes = 16 * 1024 * 1024;
 
+    // The most JSON values one message may hold, counting every object,
+    // array, string, number, true, false and null, but not object keys (SPEC
+    // §6.3). A tool call holds a few dozen; a patch_clip of a thousand edits,
+    // about 3,000. Within the 16 MiB, a message of millions of tiny values
+    // would take a second and a gigabyte to read, so it's refused unread.
+    constexpr std::size_t maxMessageValues = 100'000;
+
+    // How many connections may be open at once without having had hello
+    // answered (SPEC §6.3). Clients say hello as they connect, so a few is
+    // plenty; more are refused as they open, so a program that opens many
+    // and says nothing can't hold the server's connections, nor the memory
+    // IXWebSocket buffers for each.
+    constexpr int maxConnectionsBeforeHello = 4;
+
     // Hocket's version, e.g. "0.0.1". It stays the same through development,
     // so the fingerprint is what tells two builds apart.
     std::string_view hocketVersion();

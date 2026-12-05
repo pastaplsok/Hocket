@@ -134,7 +134,7 @@ namespace
     }
 }
 
-JsonRead readJson (std::string_view text)
+JsonRead readJson (std::string_view text, std::size_t)
 {
     const auto found = scan (text);
 

@@ -31,6 +31,7 @@ $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $headless = Join-Path $repo 'build\vs2026\src\app\hocket_headless_artefacts\Release\hocket-headless.exe'
 $tokenFile = Join-Path $env:LOCALAPPDATA 'Hocket\api.json'
+. (Join-Path $PSScriptRoot 'AcceptanceChecks.ps1')
 
 if (-not (Test-Path $headless)) { throw "build Release first: $headless isn't there" }
 if (Test-Path $tokenFile) { throw "a Hocket may be running (see $tokenFile); stop it first" }
@@ -91,34 +92,10 @@ try {
     $senderReadyFirst = (Test-Path $readyFile) -and ((-not (Test-Path $playLog)) -or ((Get-Item $readyFile).LastWriteTime -lt (Get-Item $playLog).CreationTime))
     $stoppedInTime = ($sender.ExitCode -eq 0) -and $play.WaitForExit(30000)
     $log = if (Test-Path $playLog) { Get-Content $playLog -Raw } else { '' }
-    $stoppedLoading = $log -match 'stopped before playing, while the kits were loading'
-    $loaded = $log -cmatch "(?m)^Loaded kits? "
-
-    if ($sender.ExitCode -ne 0) {
-        $result = 'FAIL'
-        $detail = "the Ctrl+C sender failed (exit code $($sender.ExitCode); 4 means --play never said it was loading a kit, 5 that it ended first). Its errors: " +
-                  ((Get-Content $senderErrors -ErrorAction SilentlyContinue | Select-Object -First 3) -join ' ')
-    }
-    elseif (-not $stoppedInTime) {
-        $result = 'FAIL'
-        $detail = "--play didn't stop within 30 s of the Ctrl+C"
-    }
-    else {
-        $clean = ($play.ExitCode -eq 0) -and -not (Test-Path $tokenFile)
-
-        if ($stoppedLoading -and $clean) {
-            $result = 'PASS'
-            $detail = "stopped while the kit was loading; exit code 0; no token file left"
-        }
-        elseif ($loaded -and $clean) {
-            $result = 'INCONCLUSIVE'
-            $detail = "the kit had loaded before the Ctrl+C landed, so this run proves nothing (it did stop cleanly); try -SampleRate 96000"
-        }
-        else {
-            $result = 'FAIL'
-            $detail = "exit code $($play.ExitCode); token file left: $(Test-Path $tokenFile)"
-        }
-    }
+    $senderErrorText = (Get-Content $senderErrors -ErrorAction SilentlyContinue | Select-Object -First 3) -join ' '
+    $verdict = Get-CtrlCWhileLoadingResult $sender.ExitCode $senderErrorText $stoppedInTime $log $(if ($stoppedInTime) { $play.ExitCode } else { -1 }) (Test-Path $tokenFile)
+    $result = $verdict.Result
+    $detail = $verdict.Detail
 }
 finally {
     # Whatever happened, even a Ctrl+C in this window: --play is stopped the
