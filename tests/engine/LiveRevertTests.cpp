@@ -140,6 +140,65 @@ TEST_CASE ("live: a revert during playback leaves a track it doesn't change play
     }
 }
 
+TEST_CASE ("live: a revert or replacement after a clip moved along the track leaves the track's unchanged clip alone (bug sweep 3, finding 3)"
+           * doctest::should_fail())
+{
+    // The bass's whole-bar C3 is at 2.1, with a short clip before it that's
+    // moved past it before play: the move put the clips out of start order
+    // in memory, and a replacement read from the files has them in order.
+    for (const bool revert : { true, false })
+    {
+        CAPTURE (revert);
+        FakeAudioDevice device;
+        FakeStorage storage;
+        commands::CommandBus bus (makeProject ({ makeTrack ("trk-bass", "Bass", { makeClip ("clp-early", 0, shortNote), makeClip ("clp-held", bar, wholeBar) }),
+                                                 lead() }));
+        bus.setStorage (&storage);
+        engine::EditSync sync (testEngine(), bus);
+        auto& bassMidi = MidiRecorder::addTo (sync.edit(), 0);
+        REQUIRE (bus.execute (commands::MoveClip { "clp-early", "4.1", {} }, lee).ok);
+
+        // The same project, with only the lead renamed, as it reads from its files.
+        auto replacement = bus.project();
+        replacement.tracks[1].name = "Melody";
+        const auto files = project::write (replacement);
+        auto read = project::parse (files.at ("project.json"), [&files] (const std::string& path) -> std::optional<std::string>
+        {
+            const auto found = files.find (path);
+            return found == files.end() ? std::nullopt : std::optional<std::string> (found->second);
+        });
+        REQUIRE (read.project);
+        storage.keep (1, *read.project);
+
+        REQUIRE (bus.execute (commands::Seek { "2.1" }, lee).ok);
+        REQUIRE (timedPlay (bus, lee).ok);
+        sync.edit().dispatchPendingUpdatesSynchronously();
+
+        // At 2.2, then on to just before 2.3.
+        device.play (beatSamples);
+        const auto result = revert ? bus.execute (commands::Revert { 1 }, claude) : bus.execute (commands::ReplaceProject { *read.project, {} }, claude);
+        INFO (result.message);
+        REQUIRE (result.ok);
+        CHECK (result.message.find ("trk-bass") == std::string::npos);
+        sync.edit().dispatchPendingUpdatesSynchronously();
+        checkEditMatches (sync, bus);
+        device.play (beatSamples - FakeAudioDevice::blockSize);
+
+        // C3 was struck once, as play started at 2.1, and nothing has reached the bass since.
+        const auto events = bassMidi.recorded();
+        INFO (historyOf (heldNote, events));
+        REQUIRE_FALSE (events.empty());
+        CHECK (events.back().on);
+        CHECK (events.back().note == heldNote);
+        CHECK (events.back().sample < FakeAudioDevice::blockSize);
+        CHECK (std::ranges::count_if (events, [] (const MidiRecorder::Event& e) { return e.on; }) == 1);
+
+        const auto [quietest, loudest] = loudnessFrom (device.output().buffer, beatSamples);
+        CHECK_MESSAGE (quietest > 0.9f, "quietest " << quietest);
+        CHECK_MESSAGE (loudest < 1.1f, "loudest " << loudest);
+    }
+}
+
 TEST_CASE ("live: a revert that does change a track's sounding note is caught by the same check (the control)")
 {
     // The kept save's bass plays E3 instead: the revert ends the C3.

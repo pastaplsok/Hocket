@@ -1,5 +1,7 @@
 add_executable(hocket_core_tests
+    BugSweepTests.cpp
     BundledKitTests.cpp
+    CanonicalModelTests.cpp
     ClipCommandTests.cpp
     CombinedCommandTests.cpp
     CommandBusPropertyTests.cpp
