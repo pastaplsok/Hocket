@@ -197,7 +197,7 @@ namespace
     constexpr auto aMoment = std::chrono::milliseconds (150);
 }
 
-TEST_CASE ("review #2: moveFile renames a folder while another program holds a file in it for a moment" * doctest::should_fail())
+TEST_CASE ("review #2: moveFile renames a folder while another program holds a file in it for a moment")
 {
     const testing::TemporaryFolder folder (testing::unicodeName);
     const auto writing = in (folder, "writing 2");
@@ -213,8 +213,7 @@ TEST_CASE ("review #2: moveFile renames a folder while another program holds a f
     CHECK (readTextFile (finished / "clips" / "bass.notes") == "@length 1bar\n");
 }
 
-TEST_CASE ("review #2: replaceFile, writeFileToDisk and removeFile wait out another program holding the file for a moment"
-           * doctest::should_fail())
+TEST_CASE ("review #2: replaceFile, writeFileToDisk and removeFile wait out another program holding the file for a moment")
 {
     const testing::TemporaryFolder folder (testing::unicodeName);
     const auto from = in (folder, "new");
@@ -245,8 +244,7 @@ TEST_CASE ("review #2: replaceFile, writeFileToDisk and removeFile wait out anot
     CHECK (platform::removeFile (to).empty()); // gone already
 }
 
-TEST_CASE ("review #2: a file held for longer fails as before, after about half a second; a move that can never work fails at once"
-           * doctest::should_fail())
+TEST_CASE ("review #2: a file held for longer fails as before, after about half a second; a move that can never work fails at once")
 {
     const testing::TemporaryFolder folder (testing::unicodeName);
     const auto from = in (folder, "new");

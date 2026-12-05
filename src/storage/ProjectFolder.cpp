@@ -1503,12 +1503,10 @@ commands::SaveResult ProjectFolder::save (const project::Project& project, const
         if (outcome == StepOutcome::crash)
             return failed (std::string (stoppedByHook));
 
-        std::error_code error;
-
         if (outcome == StepOutcome::fail)
             markerLeft = std::string (failedByHook);
-        else if (std::filesystem::remove (markerPath, error); error)
-            markerLeft = withoutStop (error.message());
+        else if (const auto problem = platform::removeFile (markerPath); ! problem.empty())
+            markerLeft = withoutStop (problem);
 
         if (markerLeft.empty())
             ownMarker.reset();
@@ -1884,13 +1882,11 @@ FinishedSave finishInterruptedSave (const std::filesystem::path& folder, const P
             if (outcome == Outcome::crash)
                 return stopped();
 
-            std::error_code error;
-
             if (outcome == Outcome::fail)
                 return failedAt ("removing its record, " + std::string (savingMarkerFile) + ", once everything was in place", std::string (failedByHook));
 
-            if (std::filesystem::remove (markerPath, error); error)
-                return failedAt ("removing its record, " + std::string (savingMarkerFile) + ", once everything was in place", error.message());
+            if (const auto problem = platform::removeFile (markerPath); ! problem.empty())
+                return failedAt ("removing its record, " + std::string (savingMarkerFile) + ", once everything was in place", problem);
         }
 
         std::vector<std::string> said;
