@@ -62,9 +62,13 @@ namespace hocket::api
         // as a JSON-RPC internal error (-32603), and logged.
         Reply handleMessage (int connectionId, std::string_view message);
 
-        // A message over maxMessageBytes (Protocol.h), which the server doesn't
-        // pass on whole: its size, and its start, for its ID. It's refused.
+        // A message the server doesn't pass on whole, which is refused: one
+        // over maxMessageBytes (Protocol.h), or over maxHelloBytes that came
+        // before hello was answered. Its size, and its start, for its ID.
         Reply handleOversized (int connectionId, std::size_t bytes, std::string_view start);
+
+        // Whether the connection has said hello, and been let in.
+        bool saidHello (int connectionId) const;
 
         void connectionClosed (int connectionId);
 

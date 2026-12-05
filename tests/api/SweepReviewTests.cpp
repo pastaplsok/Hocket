@@ -423,7 +423,7 @@ TEST_CASE ("review: a real server refuses hostile first messages however they're
 // Finding 6: before hello, the server passed a whole message on to the
 // message thread, though only a hello's size is ever read.
 
-TEST_CASE ("review #6: until hello is answered, the server passes on only a message's size and its first 4096 bytes" * doctest::should_fail())
+TEST_CASE ("review #6: until hello is answered, the server passes on only a message's size and its first 4096 bytes")
 {
     LiveServer live;
     RawClient client (live.server.port());
@@ -435,16 +435,22 @@ TEST_CASE ("review #6: until hello is answered, the server passes on only a mess
     CHECK (live.server.largestPassedOn() <= api::maxHelloBytes);
 }
 
-TEST_CASE ("review #6: a long message sent before hello is answered is refused, saying to send it again, and the connection stays"
-           * doctest::should_fail())
+TEST_CASE ("review #6: a long message sent before hello is answered is refused, saying to send it again, and the connection stays")
 {
     LiveServer live;
     RawClient client (live.server.port());
     const auto notes = "@length 1bar\n\n1.1 C2 1/4 v100\n# " + std::string (6000, 'x') + "\n";
 
-    // Both before the message thread has run, so hello isn't answered when the second comes.
+    // Both taken in by the server before the message thread runs, so hello
+    // isn't answered when the second comes: the hello is a few hundred bytes,
+    // so anything bigger passed on is the second.
     client.frame (1, helloText ("Claude", "s1"));
     client.frame (1, callText ("write_clip", { { "clip_id", "clp-bass" }, { "notes", notes } }, 2));
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+
+    while (live.server.largestPassedOn() < 1000 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for (5ms);
+
     REQUIRE (live.runUntil ([&] { return client.texts().size() >= 2; }, 3s, { &client }));
 
     const auto second = Json::parse (client.texts()[1]);

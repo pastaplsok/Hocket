@@ -35,6 +35,13 @@ namespace
         const auto origin = headers.find ("Origin");
         return origin != headers.end() && ! origin->second.starts_with ("ws://") && ! origin->second.starts_with ("wss://");
     }
+
+    // What both a connection's IXWebSocket thread and the message thread know of it.
+    struct ConnectionFlags
+    {
+        std::atomic<bool> spoke { false };         // set on IXWebSocket's thread as a message arrives
+        std::atomic<bool> helloAnswered { false }; // set on the message thread once its hello is answered, before the answer goes
+    };
 }
 
 //==============================================================================
@@ -46,7 +53,7 @@ struct Server::Connections
     {
         std::weak_ptr<ix::WebSocket> socket;
         std::chrono::steady_clock::time_point opened;
-        std::shared_ptr<std::atomic<bool>> spoke; // set on IXWebSocket's thread as a message arrives
+        std::shared_ptr<ConnectionFlags> flags;
         bool closing = false;
     };
 
@@ -54,9 +61,9 @@ struct Server::Connections
     std::function<void (const std::string&)> log;
     std::map<int, Socket> sockets;
 
-    void opened (int id, std::weak_ptr<ix::WebSocket> socket, std::shared_ptr<std::atomic<bool>> spoke)
+    void opened (int id, std::weak_ptr<ix::WebSocket> socket, std::shared_ptr<ConnectionFlags> flags)
     {
-        sockets.emplace (id, Socket { std::move (socket), std::chrono::steady_clock::now(), std::move (spoke) });
+        sockets.emplace (id, Socket { std::move (socket), std::chrono::steady_clock::now(), std::move (flags) });
         handler.connectionOpened (id);
     }
 
@@ -67,7 +74,8 @@ struct Server::Connections
         answer (id, [this, id, &text] { return handler.handleMessage (id, text); });
     }
 
-    // One over maxMessageBytes, which isn't passed on whole.
+    // One over maxMessageBytes, or over maxHelloBytes before hello is
+    // answered, which isn't passed on whole.
     void receivedOversized (int id, std::size_t bytes, const std::string& start)
     {
         answer (id, [this, id, bytes, &start] { return handler.handleOversized (id, bytes, start); });
@@ -81,10 +89,17 @@ struct Server::Connections
             return;
 
         const auto socket = connection->second.socket.lock();
+        const auto flags = connection->second.flags;
 
         try
         {
             const auto reply = handle();
+
+            // From now on its messages are passed on whole (SPEC §6.3): said
+            // before the answer goes, so whatever the client sends after it
+            // finds it said.
+            if (! flags->helloAnswered && handler.saidHello (id))
+                flags->helloAnswered = true;
 
             if (socket != nullptr)
             {
@@ -108,7 +123,7 @@ struct Server::Connections
 
         for (auto& [id, connection] : sockets)
         {
-            if (connection.closing || connection.spoke->load() || now - connection.opened < timeout)
+            if (connection.closing || connection.flags->spoke.load() || now - connection.opened < timeout)
                 continue;
 
             connection.closing = true;
@@ -229,12 +244,12 @@ std::string Server::start()
         {
             const auto id = nextId->fetch_add (1);
             const auto webSocket = socket.lock();
-            const auto spoke = std::make_shared<std::atomic<bool>> (false);
+            const auto flags = std::make_shared<ConnectionFlags>();
 
             if (webSocket == nullptr)
                 return;
 
-            webSocket->setOnMessageCallback ([weakConnections, send, largestPassedOn, socket, id, spoke] (const ix::WebSocketMessagePtr& message)
+            webSocket->setOnMessageCallback ([weakConnections, send, largestPassedOn, socket, id, flags] (const ix::WebSocketMessagePtr& message)
             {
                 switch (message->type)
                 {
@@ -256,17 +271,17 @@ std::string Server::start()
                             return;
                         }
 
-                        send ([weakConnections, socket, id, spoke]
+                        send ([weakConnections, socket, id, flags]
                         {
                             if (const auto shared = weakConnections.lock())
-                                shared->opened (id, socket, spoke);
+                                shared->opened (id, socket, flags);
                         });
                         break;
                     }
 
                     case ix::WebSocketMessageType::Message:
                     {
-                        spoke->store (true);
+                        flags->spoke = true;
 
                         const auto passedOn = [&largestPassedOn] (std::size_t bytes)
                         {
@@ -275,11 +290,13 @@ std::string Server::start()
                             }
                         };
 
-                        // Too big to take: only its size and its start, for its ID, go to the message thread.
-                        if (message->str.size() > maxMessageBytes)
+                        // Too big to take, or bigger than a hello before hello is answered
+                        // (SPEC §6.3): only its size and its start, for its ID, go to the
+                        // message thread, which refuses it.
+                        if (const auto bytes = message->str.size(); bytes > maxMessageBytes || (! flags->helloAnswered && bytes > maxHelloBytes))
                         {
-                            passedOn (std::min<std::size_t> (message->str.size(), 4096));
-                            send ([weakConnections, id, bytes = message->str.size(), start = message->str.substr (0, 4096)]
+                            passedOn (std::min (bytes, maxHelloBytes));
+                            send ([weakConnections, id, bytes, start = message->str.substr (0, maxHelloBytes)]
                             {
                                 if (const auto shared = weakConnections.lock())
                                     shared->receivedOversized (id, bytes, start);

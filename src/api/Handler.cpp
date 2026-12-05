@@ -245,7 +245,19 @@ Reply Handler::handleOversized (int connectionId, std::size_t bytes, std::string
         return { errorReply (requestIdIn (start.substr (0, maxHelloBytes)), invalidRequest, helloTooBigText (bytes)), true };
     }
 
+    // Sent before hello's answer came, when only a hello's size is taken (SPEC §6.3).
+    if (bytes <= maxMessageBytes)
+        return { errorReply (requestIdIn (start), invalidRequest,
+                             "this message came before Hocket had answered hello, and until then nothing longer than a hello ("
+                                 + std::to_string (maxHelloBytes) + " bytes) is read, so it wasn't read or carried out; hello is answered now, so send it again") };
+
     return { errorReply (requestIdIn (start), invalidRequest, tooBigText (bytes)) };
+}
+
+bool Handler::saidHello (int connectionId) const
+{
+    const auto connection = connections.find (connectionId);
+    return connection != connections.end() && connection->second.has_value();
 }
 
 Reply Handler::internalError (int connectionId, std::string_view, const std::string& what)
