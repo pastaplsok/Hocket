@@ -663,7 +663,7 @@ TEST_CASE ("review 1: an interrupted transaction whose changes cancel out adds n
 //==============================================================================
 // Review 2: a respelling the result didn't name, and remarks said twice.
 
-TEST_CASE ("review 2: a drum map or a kit coming to name notes names what it respells, and in which clip" * doctest::should_fail())
+TEST_CASE ("review 2: a drum map or a kit coming to name notes names what it respells, and in which clip")
 {
     const auto drums = "@length 1bar\n\n1.1 kick 1/16 v100\n1.2 Bb5 1/16 v100\n1.3 Db2 1/16 v90\n";
 
@@ -695,7 +695,7 @@ TEST_CASE ("review 2: a drum map or a kit coming to name notes names what it res
     }
 }
 
-TEST_CASE ("review 2: a clip moved or copied onto a drums track names what its map respells" * doctest::should_fail())
+TEST_CASE ("review 2: a clip moved or copied onto a drums track names what its map respells")
 {
     auto project = keysAndDrums ("@length 1bar\n\n1.1 Db2 1/16 v100\n1.2 Bb5 1/16 v100\n", "@length 1bar\n");
     project.tracks[1].drumMap = notes::standardDrumMap(); // names 37, sidestick, but not 82
@@ -723,7 +723,7 @@ TEST_CASE ("review 2: a clip moved or copied onto a drums track names what its m
     }
 }
 
-TEST_CASE ("review 2: commands as one say a remark once, and name a respelling that's their only change" * doctest::should_fail())
+TEST_CASE ("review 2: commands as one say a remark once, and name a respelling that's their only change")
 {
     auto catalog = kitxCatalog();
     CommandBus bus (drumsWithKitx ("@length 1bar\n\n1.1 kick 1/16 v100\n1.2 Bb5 1/16 v100\n"));

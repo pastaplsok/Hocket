@@ -57,4 +57,18 @@ namespace hocket::commands::planning
 
     // "a", "a and b", "a, b and c"
     std::string listText (const std::vector<std::string>& items);
+
+    // A clip file's notes before and after a drum map came to name some of
+    // them, which respells them (SPEC §5.2), and the clips whose notes they are.
+    struct Respelling
+    {
+        std::vector<std::string> clips; // linked clips share the notes
+        notes::Clip before;
+        notes::Clip after;
+    };
+
+    // Which notes were respelt, and in which clips, for a result: "Respelt
+    // the notes trk-d's drum map came to name: in clp-d, 1.2 Bb5 as A#5 and
+    // 1.3 Db2 as C#2 (...)". Empty when none were.
+    std::string respellingRemark (const std::vector<Respelling>& respellings, notes::Meter meter, std::string_view trackId);
 }

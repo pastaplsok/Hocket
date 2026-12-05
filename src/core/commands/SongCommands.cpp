@@ -148,11 +148,11 @@ edits::Plan plan (const project::Project& project, const SetTimeSignature& comma
             if (clip.start % newBar != 0)
                 offBar.push_back (&clip);
 
-    std::string remarks;
+    std::vector<std::string> remarks;
 
     if (offBar.size() == 1)
     {
-        remarks = offBar.front()->id + " now starts off a bar line, at " + notes::formatPosition (offBar.front()->start, to);
+        remarks.push_back (offBar.front()->id + " now starts off a bar line, at " + notes::formatPosition (offBar.front()->start, to));
     }
     else if (! offBar.empty())
     {
@@ -161,7 +161,7 @@ edits::Plan plan (const project::Project& project, const SetTimeSignature& comma
         for (const auto* clip : offBar)
             places.push_back (clip->id + " at " + notes::formatPosition (clip->start, to));
 
-        remarks = "These clips now start off a bar line: " + listText (places);
+        remarks.push_back ("These clips now start off a bar line: " + listText (places));
     }
 
     return { { true, {} }, std::move (planned), "set the time signature to " + to.text(), std::move (remarks) };

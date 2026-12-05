@@ -188,7 +188,7 @@ edits::Plan plan (const project::Project& project, const ReplaceProject& command
     return { { true, {} },
              replacementEdits (project, to),
              command.description.empty() ? std::string ("replaced the project") : command.description,
-             replacementChanges (project, to),
+             { replacementChanges (project, to) },
              {} };
 }
 }

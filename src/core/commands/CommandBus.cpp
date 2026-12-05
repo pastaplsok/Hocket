@@ -24,6 +24,17 @@ namespace
         return text.empty() ? std::string() : ". " + text;
     }
 
+    // Each as a sentence, to follow another.
+    std::string sentences (const std::vector<std::string>& texts)
+    {
+        std::string text;
+
+        for (const auto& each : texts)
+            text += sentence (each);
+
+        return text;
+    }
+
     template <typename... Types>
     struct Overloaded : Types...
     {
@@ -79,7 +90,7 @@ Result CommandBus::execute (const Command& command, const Author& author)
     const auto wasPlaying = playingBeforeChange();
     auto applied = applyCommand (std::move (planned.edits));
     const auto playback = playbackAfterChange (wasPlaying);
-    const auto remarks = sentence (planned.remarks) + sentence (loopRegionRemark) + sentence (playback);
+    const auto remarks = sentences (planned.remarks) + sentence (loopRegionRemark) + sentence (playback);
 
     // Undone entries assumed the project as it was; after a new edit they can't be redone.
     undone.clear();
@@ -184,8 +195,10 @@ Result CommandBus::executeAsOne (const std::vector<Command>& commands, const Aut
         all.insert (all.end(), std::make_move_iterator (planned.edits.begin()), std::make_move_iterator (planned.edits.end()));
         descriptions.push_back (std::move (planned.description));
 
-        if (! planned.remarks.empty())
-            remarks.push_back (std::move (planned.remarks));
+        // Each once: commands sent together can say the same thing.
+        for (auto& remark : planned.remarks)
+            if (std::ranges::find (remarks, remark) == remarks.end())
+                remarks.push_back (std::move (remark));
     }
 
     const auto join = [] (const std::vector<std::string>& parts, std::string_view separator)

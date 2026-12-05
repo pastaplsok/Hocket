@@ -228,6 +228,7 @@ edits::Plan plan (const project::Project& project, const AddClip& command)
     std::string file;
     std::optional<notes::Clip> content;
     std::string what;
+    std::vector<std::string> remarks;
 
     if (linkedTo != nullptr)
     {
@@ -277,7 +278,13 @@ edits::Plan plan (const project::Project& project, const AddClip& command)
         }
 
         // As this track's drum map, which writes the new file, would read it back.
-        content = notes::canonical (*content, project.meter, project::drumMapOf (*track));
+        auto canonical = notes::canonical (*content, project.meter, project::drumMapOf (*track));
+
+        if (copyOf != nullptr)
+            if (auto respelt = respellingRemark ({ { { id }, *content, canonical } }, project.meter, track->id); ! respelt.empty())
+                remarks.push_back (std::move (respelt));
+
+        content = std::move (canonical);
     }
 
     const auto length = (content ? *content : project::notesOf (project, *source)).lengthInBars * project.meter.ticksPerBar();
@@ -297,8 +304,11 @@ edits::Plan plan (const project::Project& project, const AddClip& command)
 
     planned.push_back (edits::InsertClip { track->id, clip });
 
+    if (linkedTo == nullptr)
+        remarks.insert (remarks.begin(), "Its notes are in " + file);
+
     return { { true, {} }, std::move (planned), "added clip " + id + " on " + track->id + " at " + notes::formatPosition (clip.start, project.meter) + what,
-             linkedTo != nullptr ? std::string() : "Its notes are in " + file };
+             std::move (remarks) };
 }
 
 edits::Plan plan (const project::Project& project, const MoveClip& command)
@@ -337,11 +347,11 @@ edits::Plan plan (const project::Project& project, const MoveClip& command)
     if (const auto problem = drumNamesProblem (project, clip->file, *to, from, "make the clip unique first"))
         return fail (*problem);
 
-    std::string remarks;
+    std::vector<std::string> remarks;
 
     if (to->type != from->type)
-        remarks = to->id + (to->type == project::TrackType::drums ? " is a \"drums\" track, so the notes its drum map names are written by name there"
-                                                                  : " is a \"midi\" track, so its notes are written as note names there");
+        remarks.push_back (to->id + (to->type == project::TrackType::drums ? " is a \"drums\" track, so the notes its drum map names are written by name there"
+                                                                           : " is a \"midi\" track, so its notes are written as note names there"));
 
     std::vector<edits::Edit> planned { edits::RemoveClip { clip->id }, edits::InsertClip { to->id, moved } };
 
@@ -351,7 +361,17 @@ edits::Plan plan (const project::Project& project, const MoveClip& command)
     const auto& content = project::notesOf (project, *clip);
 
     if (auto respelled = notes::canonical (content, project.meter, project::drumMapOf (*to)); ! (respelled == content))
+    {
+        std::vector<std::string> clips;
+
+        for (const auto* user : project::clipsUsing (project, clip->file))
+            clips.push_back (user->id);
+
+        if (auto respelt = respellingRemark ({ { std::move (clips), content, respelled } }, project.meter, to->id); ! respelt.empty())
+            remarks.push_back (std::move (respelt));
+
         planned.push_back (edits::SetNotes { clip->file, std::move (respelled) });
+    }
 
     return { { true, {} }, std::move (planned), "moved " + clip->id + " to " + position + " on " + to->id, std::move (remarks) };
 }

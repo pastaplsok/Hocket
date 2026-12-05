@@ -126,7 +126,10 @@ namespace hocket::commands::edits
         Result result;           // not ok: refused, saying why. Ok with no edits: it changes nothing, and says so
         std::vector<Edit> edits; // in the order they apply
         std::string description; // the history entry's: "added track trk-drums \"Drums\""
-        std::string remarks;     // anything else the result says, a sentence after the entry's: "clp-b now starts off a bar line, at 2.2"
+        // Anything else the result says, each a sentence after the entry's,
+        // without its full stop: "clp-b now starts off a bar line, at 2.2".
+        // Commands sent as one say each only once.
+        std::vector<std::string> remarks;
         std::string setting;     // for a gesture (SPEC §3.1): what it sets, e.g. "tempo"; changes to another setting end a gesture
     };
 }
