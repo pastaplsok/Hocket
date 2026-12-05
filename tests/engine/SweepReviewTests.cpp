@@ -51,7 +51,7 @@ namespace
     };
 }
 
-TEST_CASE ("review #5: letChangesIn lets changes in however long the gate takes to look" * doctest::should_fail())
+TEST_CASE ("review #5: letChangesIn lets changes in however long the gate takes to look")
 {
     for (int attempt = 0; attempt < 20; ++attempt)
     {
@@ -66,7 +66,7 @@ TEST_CASE ("review #5: letChangesIn lets changes in however long the gate takes 
     }
 }
 
-TEST_CASE ("review #5: letEditSettle settles however long the gate takes to look" * doctest::should_fail())
+TEST_CASE ("review #5: letEditSettle settles however long the gate takes to look")
 {
     for (int attempt = 0; attempt < 15; ++attempt)
     {

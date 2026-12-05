@@ -311,14 +311,17 @@ namespace hocket::testing
     // test that plays the device itself: EditSync puts back the notes it held
     // back and takes out the clips it emptied, once a block has played so
     // (EditSync::heldNotes, endingClips). Plays three blocks, running the
-    // message loop after the first and the third.
+    // message loop after the first and the third, and then for as long as
+    // the gate takes to look (at most 2 s): once no block has come for
+    // 100 ms, it looks only every 50 ms.
     void letEditSettle (FakeAudioDevice&, engine::EditSync&);
 
     // What the app's message loop does while EditSync holds changes back
     // during playback (its gate: they wait for the graph Tracktion last
     // built to play a block, SPEC §3.3), in a test that plays the device
-    // itself: plays a block and runs the message loop until none wait, and
-    // returns the samples played; none when nothing waits.
+    // itself: plays a block and runs the message loop, again until none
+    // wait (at most 2 s, however many blocks that takes), and returns the
+    // samples played; none when nothing waits.
     int letChangesIn (FakeAudioDevice&, engine::EditSync&);
 
     // The notes the synth is left holding after these events, by JUCE's rules:

@@ -113,21 +113,39 @@ namespace
     }
 }
 
+namespace
+{
+    // How long the helpers below give EditSync's gate to act. Once no block
+    // has come for 100 ms, the gate looks only every 50 ms (EditSync's
+    // noBlocksGateIntervalMs), and on a busy machine a check between two
+    // blocks can take that long (PR #4's review, finding 5): so they wait
+    // until it has acted, within this, rather than for a count of blocks.
+    constexpr auto gateTimeLimit = std::chrono::seconds (2);
+}
+
 void letEditSettle (FakeAudioDevice& device, engine::EditSync& sync)
 {
     device.play (FakeAudioDevice::blockSize);
     juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
     device.play (2 * FakeAudioDevice::blockSize);
     juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+
+    // The blocks have played; what's left is for the gate to look, which needs no more of them.
+    const auto deadline = std::chrono::steady_clock::now() + gateTimeLimit;
+
+    while ((! sync.heldNotes().empty() || ! sync.endingClips().empty()) && std::chrono::steady_clock::now() < deadline)
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (5);
+
     CHECK (sync.heldNotes().empty());
     CHECK (sync.endingClips().empty());
 }
 
 int letChangesIn (FakeAudioDevice& device, engine::EditSync& sync)
 {
+    const auto deadline = std::chrono::steady_clock::now() + gateTimeLimit;
     int played = 0;
 
-    for (int block = 0; sync.changesWaiting() && block < 8; ++block)
+    while (sync.changesWaiting() && std::chrono::steady_clock::now() < deadline)
     {
         device.play (FakeAudioDevice::blockSize);
         played += FakeAudioDevice::blockSize;
