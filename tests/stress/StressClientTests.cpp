@@ -11,6 +11,8 @@
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
 
+#include <map>
+
 using namespace hocket;
 using Json = nlohmann::json;
 using namespace std::chrono_literals;
@@ -159,4 +161,42 @@ TEST_CASE ("hocket-stress's summary names the rewrites that weren't applied")
     CHECK (contains (text, "2 of 3 were applied. The first that weren't:\n  rewrite 2: no answer within 5000 ms\n"));
     CHECK (contains (text, "Some rewrites went out late"));
     CHECK (contains (text, "The clip couldn't be put back as it was."));
+}
+
+//==============================================================================
+// Bug sweep area 4, finding 8 (smaller): hocket-stress read every clip in 4/4.
+
+TEST_CASE ("area 4 #9: hocket-stress reads the clip in the song's time signature" * doctest::should_fail())
+{
+    // Beat 5 of a bar is only there in a signature with more than 4 beats.
+    const std::map<std::string, std::string> files { { "clips/bass.notes", "@length 1bar\n\n1.5      C2    1/8   v100\n" } };
+    auto loaded = project::parse (
+        R"({ "format": "hocket-project", "formatVersion": 0, "tempo": 120, "timeSignature": "6/8", "tracks": [ { "id": "trk-bass", "name": "Bass",)"
+        R"( "type": "midi", "volume": "0dB", "pan": "C", "mute": false, "solo": false, "devices": [], "clips": [ { "id": "clp-bass",)"
+        R"( "file": "clips/bass.notes", "start": "1.1" } ] } ] })",
+        [&files] (const std::string& path) -> std::optional<std::string>
+        {
+            const auto found = files.find (path);
+            return found == files.end() ? std::nullopt : std::optional<std::string> (found->second);
+        });
+    REQUIRE (loaded.project);
+
+    testing::TemporaryFolder folder { testing::unicodeName };
+    const auto tokenFile = folder.path / pathFromUtf8 ("api.json");
+    testing::FakeHocket hocket (tokenFile, testPort, std::move (*loaded.project));
+
+    api::Client client;
+    REQUIRE (stress::connect (client, tokenFile, "stress test", "stress-session") == "");
+    const auto original = callText (client, "read_clip", { { "clip_id", "clp-bass" } });
+
+    stress::Options options;
+    options.count = 4;
+    options.perSecond = 100.0;
+    options.vary = true;
+    const auto report = stress::run (client, options);
+
+    CHECK (report.error == "");
+    CHECK (report.applied == 4);
+    CHECK (report.restored);
+    CHECK (callText (client, "read_clip", { { "clip_id", "clp-bass" } }) == original);
 }

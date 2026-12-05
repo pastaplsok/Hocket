@@ -1,4 +1,5 @@
 add_executable(hocket_core_tests
+    ApiSweepTests.cpp
     BugSweepTests.cpp
     BundledKitTests.cpp
     CanonicalModelTests.cpp

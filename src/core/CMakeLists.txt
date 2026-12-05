@@ -29,6 +29,8 @@ add_library(hocket_core STATIC
     kits/Kit.h
     kits/KitCatalog.cpp
     kits/KitCatalog.h
+    kits/KitLoads.cpp
+    kits/KitLoads.h
     kits/WavHeader.cpp
     kits/WavHeader.h
     notes/DrumMap.cpp
@@ -56,6 +58,7 @@ add_library(hocket_core STATIC
 
 target_include_directories(hocket_core PUBLIC "${PROJECT_SOURCE_DIR}/src")
 target_compile_features(hocket_core PUBLIC cxx_std_20)
-target_link_libraries(hocket_core PRIVATE nlohmann_json::nlohmann_json)
+# Public: StrictJson.h's readJson, the one way Hocket reads JSON, returns nlohmann's values.
+target_link_libraries(hocket_core PUBLIC nlohmann_json::nlohmann_json)
 
 hocket_enable_warnings(hocket_core)

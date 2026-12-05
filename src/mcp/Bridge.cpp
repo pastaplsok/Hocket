@@ -3,6 +3,7 @@
 #include "api/TokenFile.h"
 #include "api/Tools.h"
 #include "core/Paths.h"
+#include "core/project/Rules.h"
 
 #include <algorithm>
 #include <array>
@@ -313,24 +314,7 @@ std::string authorName (std::string_view clientName)
 
 std::string fitName (std::string_view text)
 {
-    std::string fitted;
-
-    for (const auto c : text)
-        if (static_cast<unsigned char> (c) >= 0x20 && c != 0x7f)
-            fitted += c;
-
-    if (fitted.size() > maxNameLength)
-    {
-        // Back up to the start of the character that would be cut.
-        auto end = maxNameLength;
-
-        while (end > 0 && (static_cast<unsigned char> (fitted[end]) & 0xc0) == 0x80)
-            --end;
-
-        fitted.resize (end);
-    }
-
-    return fitted;
+    return project::oneLineText (text, maxNameLength);
 }
 
 std::string workingFolderName()
@@ -338,5 +322,11 @@ std::string workingFolderName()
     std::error_code error;
     const auto folder = std::filesystem::current_path (error);
     return error ? std::string() : fitName (utf8FromPath (folder.filename()));
+}
+
+// Not yet: bug sweep area 4, finding 2: the whole line, however long.
+LineRead readMessageLine (std::istream& in, std::string& line, std::size_t)
+{
+    return std::getline (in, line) ? LineRead::line : LineRead::end;
 }
 }

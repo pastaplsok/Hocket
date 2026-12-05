@@ -36,6 +36,8 @@ namespace hocket::api
         std::string token; // clients must send this in hello; never empty
         std::chrono::seconds idleTimeout = defaultIdleTimeout;
         std::string serverName = "Hocket";
+        std::string localUser; // the person at the DAW's name (--user), which no client may show as
+
         std::function<Clock::time_point()> now = [] { return Clock::now(); };
         std::function<void (const std::string&)> log; // optional: connections, changes, refusals
     };

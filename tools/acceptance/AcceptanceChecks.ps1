@@ -76,3 +76,53 @@ function Get-StopResults ([string] $PlayLog, [string] $HowItEnded, [int] $ExitCo
         New-Result 'Peak output level' 'NOTE' $Matches[1]
     }
 }
+
+<#
+.SYNOPSIS
+Whether a test run passed, and how many tests it ran, from CTest's or doctest's
+output in $Log and the exit code.
+#>
+function Get-TestRunResult ([string] $Check, [string] $Log, [int] $ExitCode) {
+    # Not yet (bug sweep area 4, finding 3): the exit code alone.
+    $summary = if (Test-Path $Log) { (Select-String -Path $Log -Pattern 'tests passed|test cases:' | Select-Object -Last 1).Line } else { '' }
+    New-Check $Check ($ExitCode -eq 0) "$summary; see $Log"
+}
+
+<#
+.SYNOPSIS
+Whether --play loaded $Kit before playing, from its log.
+#>
+function Get-KitLoadResult ([string] $PlayLog, [string] $Kit) {
+    # Not yet (bug sweep area 4, finding 4): a Loading line and a Loaded line, whatever they say.
+    $lines = @(Select-String -Path $PlayLog -Pattern '^(Loading kit|Loaded in)' | ForEach-Object { $_.Line })
+    New-Check '--play loads the bundled kit before playing' ($lines.Count -eq 2) ($lines -join '; ')
+}
+
+<#
+.SYNOPSIS
+Whether two clip texts are the same.
+#>
+function Test-SameText ($Expected, $Actual) {
+    # Not yet (bug sweep area 4, finding 8): as -eq compares them.
+    $Expected -eq $Actual
+}
+
+<#
+.SYNOPSIS
+Whether the recovery copy was removed: $Written is the copy that was there (or
+$null), and $GoneAfter how many seconds it took to go (or $null).
+#>
+function Get-RecoveryCopyRemovedResult ([string] $Check, $Written, $GoneAfter) {
+    # Not yet (bug sweep area 4, finding 8): whether it's gone, whether or not one was written.
+    New-Check $Check ($null -ne $GoneAfter) $(if ($null -ne $GoneAfter) { "within $GoneAfter s" } else { 'still there after 3 s' })
+}
+
+<#
+.SYNOPSIS
+Whether --play ended leaving no recovery copy: $Written is a copy it wrote
+earlier in the run (or $null), $Left the copies left.
+#>
+function Get-NoRecoveryCopyLeftResult ([string] $Check, $Written, [object[]] $Left) {
+    # Not yet (bug sweep area 4, finding 8): whether none is left, whether or not one was ever written.
+    New-Check $Check (@($Left).Count -eq 0) $(if (@($Left).Count -gt 0) { [string] $Left[0] } else { '' })
+}

@@ -1,10 +1,10 @@
 #pragma once
 
-// Reading a JSON file strictly, as project.json and a kit's kit.json are
-// read (SPEC §4.4, §8.4): every key required, unknown and duplicate keys
-// refused, and each error at its place in the file, written for an LLM
-// reader with an example of what's valid. Internal to hocket_core: it
-// exposes nlohmann/json, which only core links.
+// Reading JSON with Hocket's limits (readJson), as every JSON file and
+// message Hocket reads is read; and reading a JSON file strictly, as
+// project.json and a kit's kit.json are read (SPEC §4.4, §8.4): every key
+// required, unknown and duplicate keys refused, and each error at its place
+// in the file, written for an LLM reader with an example of what's valid.
 
 #include "core/project/JsonText.h"
 #include "core/project/Project.h"
@@ -20,6 +20,42 @@
 
 namespace hocket::project
 {
+    // How deep JSON Hocket reads may nest: objects and arrays inside one
+    // another, the outermost at depth 1 (SPEC §4.1). Everything Hocket reads
+    // is far shallower (a project.json is 5 deep, an MCP tool call 6), and
+    // nlohmann copies and writes nested values by recursion, so a value
+    // thousands deep would overflow the stack.
+    inline constexpr int maxJsonDepth = 64;
+
+    // JSON read with Hocket's limits (readJson).
+    struct JsonRead
+    {
+        enum class Problem
+        {
+            none,
+            syntax,          // not valid JSON
+            tooDeep,         // nested deeper than maxJsonDepth
+            numberOutOfRange // a number past what a double holds, like 1e999
+        };
+
+        std::optional<nlohmann::json> value; // set when there's no problem
+        Problem problem = Problem::none;
+        std::size_t offset = 0; // where the problem is, in bytes
+        std::string detail;     // what it is, for a message that names the text: "a number too big to read, 1e999"
+    };
+
+    // Parses JSON text no deeper than maxJsonDepth, whose numbers a double
+    // holds. Never throws. Every JSON file and message Hocket reads comes
+    // through here: project.json, kit.json, the files in .hocket, the API's
+    // messages, and the bridge's.
+    JsonRead readJson (std::string_view text);
+
+    // The text of a member of the outermost object, if it's a string or a
+    // number, found without parsing the rest: for a request's ID in a
+    // message that can't be read as a whole (too big, too deep, or not JSON
+    // after it). Empty if there's none.
+    std::optional<std::string_view> memberText (std::string_view text, std::string_view key);
+
     struct KeySpec
     {
         std::string_view name;

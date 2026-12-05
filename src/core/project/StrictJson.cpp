@@ -38,6 +38,32 @@ std::string jsonQuoted (std::string_view text)
 }
 
 //==============================================================================
+// Not yet: bug sweep area 4, finding 2. As nlohmann reads it, with no limits.
+JsonRead readJson (std::string_view text)
+{
+    JsonRead read;
+
+    try
+    {
+        read.value.emplace (nlohmann::json::parse (text));
+    }
+    catch (const nlohmann::json::parse_error& e)
+    {
+        read.problem = JsonRead::Problem::syntax;
+        read.offset = std::min (e.byte > 0 ? e.byte - 1 : 0, text.size());
+        read.detail = e.what();
+    }
+
+    return read;
+}
+
+// Not yet: bug sweep area 4, finding 2.
+std::optional<std::string_view> memberText (std::string_view, std::string_view)
+{
+    return {};
+}
+
+//==============================================================================
 StrictJson::StrictJson (std::string_view jsonText, std::string name)
     : text (jsonText), lines (jsonText), fileName (std::move (name))
 {

@@ -300,6 +300,23 @@ TEST_CASE ("a save.json from before it listed its files is taken at its word")
     CHECK (result.kept->info == SaveInfo { firstSaved, "Lee", "" });
 }
 
+TEST_CASE ("area 4 #2: a save.json nested deeper than Hocket reads is no save.json" * doctest::should_fail())
+{
+    // Bug sweep area 4: Hocket's own files in .hocket are read with the same
+    // limits as everything else, so one nested too deep doesn't read at all.
+    SavedProject saved;
+    writeFile (saved.file (".hocket/save.json"),
+               "{\n  \"format\": \"hocket-save\",\n  \"time\": \"2026-11-20T09:15:00Z\",\n  \"author\": \"Lee\",\n  \"name\": \"\",\n"
+               "  \"changedOutside\": false,\n  \"discardedRecovery\": false,\n  \"extra\": "
+                   + std::string (100, '[') + std::string (100, ']') + "\n}\n");
+    saved.open();
+    REQUIRE (saved.bus->execute (SetTempo { 100 }, claude).ok);
+
+    const auto result = saved.bus->save ({}, claude);
+    REQUIRE (result.kept);
+    CHECK (result.kept->info.author != "Lee");
+}
+
 TEST_CASE ("kept saves' folder names are valid on Windows whatever the author or the save's name holds")
 {
     const TemporaryFolder temporary (unicodeName);

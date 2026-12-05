@@ -34,6 +34,12 @@ namespace hocket::project
     // U+2029), 1 to maxBytes bytes long: text that a list can show on one line.
     bool isOneLineText (std::string_view text, std::size_t maxBytes);
 
+    // The text with what isOneLineText refuses taken out (control characters,
+    // line and paragraph separators, bytes that aren't UTF-8), cut at a
+    // character boundary to at most maxBytes: for a name taken from elsewhere,
+    // like an MCP client's. Empty if nothing is left.
+    std::string oneLineText (std::string_view text, std::size_t maxBytes);
+
     //==============================================================================
     enum class IdKind
     {

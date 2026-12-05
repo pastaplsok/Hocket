@@ -47,6 +47,12 @@ std::string displayName (const Author& author)
     return author.label.empty() ? author.name : author.name + " (" + author.label + ")";
 }
 
+// Not yet: bug sweep area 4, finding 5.
+bool isReservedName (std::string_view)
+{
+    return false;
+}
+
 std::string nameFor (const Author& author, const Author& reader)
 {
     if (author == reader)

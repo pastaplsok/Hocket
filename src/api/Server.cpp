@@ -137,6 +137,11 @@ Server::~Server()
         ix::uninitNetSystem();
 }
 
+// Not yet: bug sweep area 4, finding 1.
+void Server::closeSilentConnections()
+{
+}
+
 std::string Server::start()
 {
     if (! netSystemStarted)

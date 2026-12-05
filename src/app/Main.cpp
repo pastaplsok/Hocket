@@ -13,6 +13,7 @@
 #include "core/Paths.h"
 #include "core/commands/CommandBus.h"
 #include "core/kits/KitCatalog.h"
+#include "core/kits/KitLoads.h"
 #include "core/project/Project.h"
 #include "core/units/Units.h"
 #include "engine/EditSync.h"
@@ -141,61 +142,6 @@ namespace
                 if (device.type == hocket::project::DeviceType::drumSampler)
                     if (const auto found = kits.find (device.kit); found.kit == nullptr)
                         std::cerr << "Note: track " << track.id << " is silent: " << found.problem << ".\n";
-    }
-
-    // The installed kits the project's drum samplers play, for --play to say
-    // it's loading them: "kit 'electronic'", "kits 'electronic' and
-    // 'user/dusty-909'"; empty if there are none.
-    std::string kitsInUse (const hocket::project::Project& project, hocket::kits::KitCatalog& kits)
-    {
-        std::vector<std::string> names;
-
-        for (const auto& track : project.tracks)
-            for (const auto& device : track.devices)
-                if (device.type == hocket::project::DeviceType::drumSampler && kits.find (device.kit).kit != nullptr)
-                    if (const auto quoted = "'" + device.kit + "'"; std::ranges::find (names, quoted) == names.end())
-                        names.push_back (quoted);
-
-        if (names.empty())
-            return {};
-
-        std::string text = names.size() == 1 ? "kit " : "kits ";
-
-        for (std::size_t i = 0; i < names.size(); ++i)
-            text += (i == 0 ? "" : i + 1 == names.size() ? " and " : ", ") + names[i];
-
-        return text;
-    }
-
-    // What loading the kits in use found that their headers couldn't say:
-    // samples the decoder refused, and pieces that peak above full scale. The
-    // overview says the same.
-    void reportKitLoads (const hocket::project::Project& project, hocket::kits::KitCatalog& kits)
-    {
-        std::vector<std::string> reported;
-
-        for (const auto& track : project.tracks)
-            for (const auto& device : track.devices)
-            {
-                if (device.type != hocket::project::DeviceType::drumSampler || std::ranges::find (reported, device.kit) != reported.end())
-                    continue;
-
-                reported.push_back (device.kit);
-                const auto* kit = kits.find (device.kit).kit;
-
-                if (kit == nullptr)
-                    continue;
-
-                for (const auto& problem : kit->loaded.problems)
-                    std::cerr << "Note: kit '" << device.kit << "': " << problem << ".\n";
-
-                for (const auto& loud : kit->loaded.overFullScale)
-                {
-                    char peak[32];
-                    std::snprintf (peak, sizeof (peak), "%+.2f", loud.peak);
-                    std::cerr << "Note: kit '" << device.kit << "': piece " << loud.piece << "'s sample peaks at " << peak << " dBFS, above full scale.\n";
-                }
-            }
     }
 
     int checkProject (const std::string& folder)
@@ -757,7 +703,7 @@ namespace
 
         // Said before and after, so a Ctrl+C can be timed to land while they
         // load (step 8's check, tools/acceptance/Check-CtrlCWhileLoading.ps1).
-        const auto loading = kitsInUse (bus.project(), kits);
+        const auto loading = hocket::kits::kitsInUse (bus.project(), kits);
 
         if (! loading.empty())
             std::cout << "Loading " << loading << std::endl;
@@ -770,11 +716,9 @@ namespace
             if (stoppedBeforePlaying (", while the kits were loading"))
                 return 0; // the library lets the kit it's building finish, then drops it
 
-        if (! loading.empty())
-            std::cout << "Loaded in " << std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::steady_clock::now() - loadStarted).count()
-                      << " ms" << std::endl;
-
-        reportKitLoads (bus.project(), kits);
+        for (const auto& line : hocket::kits::describeLoads (bus.project(), kits,
+                                                             std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::steady_clock::now() - loadStarted)))
+            (line.problem ? std::cerr : std::cout) << line.text << std::endl;
 
         if (stoppedBeforePlaying (""))
             return 0;

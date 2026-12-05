@@ -19,6 +19,7 @@
 #include <chrono>
 #include <filesystem>
 #include <functional>
+#include <istream>
 #include <string>
 #include <string_view>
 
@@ -69,4 +70,15 @@ namespace hocket::mcp
 
     // The working folder's name, for the label; empty for a drive root.
     std::string workingFolderName();
+
+    enum class LineRead
+    {
+        line,    // a whole line, in `line`, without its LF
+        tooLong, // longer than maxBytes: `line` holds its first maxBytes, and the rest was skipped
+        end      // no more input
+    };
+
+    // The next line of an MCP client's messages, keeping at most maxBytes of
+    // it in memory (SPEC §6.3), however long it is.
+    LineRead readMessageLine (std::istream& in, std::string& line, std::size_t maxBytes);
 }

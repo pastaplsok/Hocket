@@ -8,6 +8,7 @@
 // the ones the DAW runs.
 
 #include <chrono>
+#include <cstddef>
 #include <string>
 #include <string_view>
 
@@ -21,6 +22,22 @@ namespace hocket::api
     // (SPEC §3.1). begin_transaction's description gives it, so the DAW and
     // hocket-mcp must use the same value.
     constexpr std::chrono::seconds defaultIdleTimeout = std::chrono::minutes (10);
+
+    // A connection's first message must be hello, at most this long (SPEC
+    // §6.3): a real one is about 300 bytes. Anything else first, or longer,
+    // is refused without being read further, and the connection closed.
+    constexpr std::size_t maxHelloBytes = 4096;
+
+    // A connection that sends nothing in this long after it opens is closed,
+    // so idle connections can't use up the server's (SPEC §6.3).
+    constexpr std::chrono::seconds helloTimeout { 5 };
+
+    // The longest message the API takes after hello, and hocket-mcp from its
+    // client (SPEC §6.3). The largest write_clip a song could need, 999 bars
+    // of 4/4 with four notes on every sixteenth, each line its own, is about
+    // 1.7 MB as a message; 999 bars of 32/2 (the longest bar there is) with a
+    // note on every sixteenth is about 6.9 MB.
+    constexpr std::size_t maxMessageBytes = 16 * 1024 * 1024;
 
     // Hocket's version, e.g. "0.0.1". It stays the same through development,
     // so the fingerprint is what tells two builds apart.

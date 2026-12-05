@@ -118,7 +118,7 @@ int main (int argc, char* argv[])
     hocket::mcp::Bridge bridge (std::move (bridgeOptions));
     std::string line;
 
-    while (std::getline (std::cin, line))
+    while (hocket::mcp::readMessageLine (std::cin, line, hocket::api::maxMessageBytes) != hocket::mcp::LineRead::end)
     {
         if (! line.empty() && line.back() == '\r')
             line.pop_back();

@@ -304,6 +304,10 @@ namespace hocket::commands
     // "Claude", or "Claude (drums)" with a label.
     std::string displayName (const Author& author);
 
+    // "you" and "others", in any case: history's words for the reader and for
+    // everyone else (SPEC §3.1, §6.4), so no author may be called either.
+    bool isReservedName (std::string_view name);
+
     // How a message to `reader` names `author`: "you" for the reader; otherwise
     // the display name, plus " in another session" when it alone would look
     // like the reader's own.

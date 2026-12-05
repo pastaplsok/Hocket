@@ -6,7 +6,9 @@
 // a Handler, and the reply is sent from there.
 
 #include "api/Handler.h"
+#include "api/Protocol.h"
 
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <string>
@@ -27,6 +29,7 @@ namespace hocket::api
         int firstPort = 46253; // tried first, then the ones after it
         int portsToTry = 10;
         std::function<void (const std::string&)> log; // optional; called on the message thread
+        std::chrono::milliseconds helloTimeout = api::helloTimeout;
     };
 
     class Server
@@ -45,6 +48,10 @@ namespace hocket::api
 
         // The port it's listening on; 0 until start() succeeds.
         int port() const { return listeningPort; }
+
+        // Closes each connection that has sent nothing in helloTimeout since it
+        // opened (SPEC §6.3). Call it regularly, on the message thread.
+        void closeSilentConnections();
 
     private:
         struct Connections;

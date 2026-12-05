@@ -85,6 +85,29 @@ bool isOneLineText (std::string_view text, std::size_t maxBytes)
     return true;
 }
 
+// Not yet: bug sweep area 4, finding 5. Only C0 controls and DEL go, as hocket-mcp's fitName took them.
+std::string oneLineText (std::string_view text, std::size_t maxBytes)
+{
+    std::string fitted;
+
+    for (const auto c : text)
+        if (static_cast<unsigned char> (c) >= 0x20 && c != 0x7f)
+            fitted += c;
+
+    if (fitted.size() > maxBytes)
+    {
+        // Back up to the start of the character that would be cut.
+        auto end = maxBytes;
+
+        while (end > 0 && (static_cast<unsigned char> (fitted[end]) & 0xc0) == 0x80)
+            --end;
+
+        fitted.resize (end);
+    }
+
+    return fitted;
+}
+
 //==============================================================================
 std::string_view idPrefix (IdKind kind)
 {

@@ -1,5 +1,6 @@
 add_executable(hocket_mcp_tests
-    BridgeTests.cpp)
+    BridgeTests.cpp
+    BugSweepTests.cpp)
 
 target_link_libraries(hocket_mcp_tests PRIVATE hocket_bridge hocket_api hocket_platform doctest::doctest_with_main)
 target_include_directories(hocket_mcp_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests")
@@ -22,3 +23,14 @@ add_test(NAME hocket_mcp_stdio
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/${unicode_name}"
         "-DLABEL=${unicode_name}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/StdioTest.cmake")
+
+# hocket-mcp given messages it can parse but not handle (bug sweep area 4):
+# a number too big for a double, and one nested 100,000 deep. Each gets an
+# error reply, and it goes on.
+add_test(NAME hocket_mcp_stdio_limits
+    COMMAND "${CMAKE_COMMAND}"
+        "-DHOCKET_MCP=$<TARGET_FILE:hocket_mcp>"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/stdio-limits"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/StdioLimitsTest.cmake")
+# Not yet: bug sweep area 4, findings 2 and 3.
+set_tests_properties(hocket_mcp_stdio_limits PROPERTIES WILL_FAIL TRUE)
