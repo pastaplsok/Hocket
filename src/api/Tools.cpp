@@ -1781,6 +1781,11 @@ bool isReadOnlyTool (std::string_view name)
     return tool != nullptr && tool->readOnly;
 }
 
+bool isReadOnlyCall (std::string_view name, const Json& arguments)
+{
+    return isReadOnlyTool (name) || (name == "transport" && (arguments.is_null() || (arguments.is_object() && arguments.empty())));
+}
+
 std::string howToCheck (std::string_view name)
 {
     if (isReadOnlyTool (name))

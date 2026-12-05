@@ -36,6 +36,10 @@ namespace hocket::api
     // Whether the tool only reads the project.
     bool isReadOnlyTool (std::string_view name);
 
+    // Whether this call only reads: a tool that only reads, or transport with
+    // no arguments, which says the transport's state.
+    bool isReadOnlyCall (std::string_view name, const nlohmann::json& arguments);
+
     // After a call whose outcome isn't known (no answer in time, or Hocket hit
     // an internal error), what to look at before trying again (SPEC §6.3):
     // history for a change, the overview for save, transport and transactions,

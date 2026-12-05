@@ -250,6 +250,19 @@ std::string Bridge::callTool (const Json& id, const Json& params)
     if (const auto error = connect(); ! error.empty())
         return resultReply (id, toolError (error));
 
+    // After a restart, a change may rest on a project the model no longer
+    // has, so the first one is refused, saying why (SPEC §6.3); a read goes
+    // through, with the note.
+    if (restarted && ! api::isReadOnlyCall (name, params.contains ("arguments") ? params.at ("arguments") : emptyObject()))
+    {
+        restarted = false;
+        log ("refused " + name + ", the first change after Hocket restarted");
+        return resultReply (id, toolError ("Hocket has restarted since your last call, so the history has started over and the project may have "
+                                           "changed (edits made before the restart may be gone). Nothing was changed: this call wasn't sent, "
+                                           "since it may rest on what you saw before. Read get_project_overview, then send it again if it "
+                                           "still makes sense."));
+    }
+
     Json call { { "name", name } };
 
     if (params.contains ("arguments"))

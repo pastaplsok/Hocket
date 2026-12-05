@@ -249,7 +249,7 @@ TEST_CASE ("area 4 #7: a change answered late is said to have been carried out, 
 //==============================================================================
 // Finding 8, smaller: the first call after a restart went through before the model heard.
 
-TEST_CASE ("area 4 #8: after Hocket restarts, a call that would change something is refused once; a read goes through" * doctest::should_fail())
+TEST_CASE ("area 4 #8: after Hocket restarts, a call that would change something is refused once; a read goes through")
 {
     Fixture fixture;
     mcp::Bridge bridge (fixture.options());
