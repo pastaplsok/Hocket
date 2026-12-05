@@ -471,7 +471,7 @@ TEST_CASE ("review #6: a long message sent before hello is answered is refused, 
 // Finding 7: a program that opens many connections and says nothing held
 // all 128, and IXWebSocket buffers whatever each is sent.
 
-TEST_CASE ("review #7: only a few connections may wait to say hello at once; more are refused as they open" * doctest::should_fail())
+TEST_CASE ("review #7: only a few connections may wait to say hello at once; more are refused as they open")
 {
     LiveServer live (5s);
     std::vector<std::unique_ptr<RawClient>> waiting;

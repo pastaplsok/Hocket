@@ -41,6 +41,31 @@ namespace
     {
         std::atomic<bool> spoke { false };         // set on IXWebSocket's thread as a message arrives
         std::atomic<bool> helloAnswered { false }; // set on the message thread once its hello is answered, before the answer goes
+
+        // The server's count of connections waiting for hello's answer
+        // (SPEC §6.3), and whether this one is in it.
+        std::shared_ptr<std::atomic<int>> waiting;
+        std::atomic<bool> counted { false };
+
+        // Takes a place among those waiting, if there's one free.
+        bool startWaiting (int most)
+        {
+            if (waiting->fetch_add (1) >= most)
+            {
+                waiting->fetch_sub (1);
+                return false;
+            }
+
+            counted = true;
+            return true;
+        }
+
+        // Gives the place back, once: when hello is answered, or the connection closes.
+        void stopWaiting()
+        {
+            if (counted.exchange (false))
+                waiting->fetch_sub (1);
+        }
     };
 }
 
@@ -99,7 +124,10 @@ struct Server::Connections
             // before the answer goes, so whatever the client sends after it
             // finds it said.
             if (! flags->helloAnswered && handler.saidHello (id))
+            {
                 flags->helloAnswered = true;
+                flags->stopWaiting();
+            }
 
             if (socket != nullptr)
             {
@@ -239,17 +267,19 @@ std::string Server::start()
             });
         });
 
-        candidate->setOnConnectionCallback ([weakConnections, send, largestPassedOn = largest, nextId = std::make_shared<std::atomic<int>> (1)] (
+        candidate->setOnConnectionCallback ([weakConnections, send, largestPassedOn = largest, waiting = std::make_shared<std::atomic<int>> (0),
+                                             mostWaiting = options.maxConnectionsBeforeHello, nextId = std::make_shared<std::atomic<int>> (1)] (
                                                 std::weak_ptr<ix::WebSocket> socket, std::shared_ptr<ix::ConnectionState>)
         {
             const auto id = nextId->fetch_add (1);
             const auto webSocket = socket.lock();
             const auto flags = std::make_shared<ConnectionFlags>();
+            flags->waiting = waiting;
 
             if (webSocket == nullptr)
                 return;
 
-            webSocket->setOnMessageCallback ([weakConnections, send, largestPassedOn, socket, id, flags] (const ix::WebSocketMessagePtr& message)
+            webSocket->setOnMessageCallback ([weakConnections, send, largestPassedOn, mostWaiting, socket, id, flags] (const ix::WebSocketMessagePtr& message)
             {
                 switch (message->type)
                 {
@@ -266,6 +296,22 @@ std::string Server::start()
                             {
                                 if (const auto shared = weakConnections.lock())
                                     shared->write ("refused a connection from a web page (" + page + ")");
+                            });
+
+                            return;
+                        }
+
+                        // Only a few may wait to say hello at once (SPEC §6.3): IXWebSocket
+                        // buffers whatever each is sent, and holds one of its 128 places for it.
+                        if (! flags->startWaiting (mostWaiting))
+                        {
+                            if (const auto refused = socket.lock())
+                                refused->close (refusedCloseCode, "too many connections are waiting to say hello; try again in a few seconds");
+
+                            send ([weakConnections, mostWaiting]
+                            {
+                                if (const auto shared = weakConnections.lock())
+                                    shared->write ("refused a connection: " + std::to_string (mostWaiting) + " others were waiting to say hello");
                             });
 
                             return;
@@ -315,6 +361,7 @@ std::string Server::start()
 
                     case ix::WebSocketMessageType::Close:
                     case ix::WebSocketMessageType::Error:
+                        flags->stopWaiting();
                         send ([weakConnections, id]
                         {
                             if (const auto shared = weakConnections.lock())
