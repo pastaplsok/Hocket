@@ -221,7 +221,7 @@ TEST_CASE ("sweep 3, finding 3: a project read from its files is what a save and
 //==============================================================================
 // Finding 2: several commands as one entry whose changes cancel out.
 
-TEST_CASE ("sweep 3, finding 2: commands sent as one whose changes cancel out add no entry, and leave nothing unsaved" * doctest::should_fail())
+TEST_CASE ("sweep 3, finding 2: commands sent as one whose changes cancel out add no entry, and leave nothing unsaved")
 {
     kits::KitCatalog catalog;
     catalog.add (testKit ("kitx", { { "kick", 36 }, { "perc", 82 } }));

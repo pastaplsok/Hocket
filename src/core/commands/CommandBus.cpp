@@ -195,6 +195,12 @@ Result CommandBus::executeAsOne (const std::vector<Command>& commands, const Aut
     if (all.empty())
         return { true, join (unchanged, "; ") };
 
+    // Changes that cancel out, like a kit's new names and a drum map that
+    // takes them away again, change nothing: no entry, nothing unsaved
+    // (SPEC §3.1). Both projects are canonical, so equal means the same as written.
+    if (scratch == currentProject)
+        return { true, join (descriptions, "; ") + ". Together these change nothing, so nothing changed and no history entry was added" };
+
     if (transaction && transaction->author != author)
         closeTransactionPart();
 

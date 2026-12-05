@@ -67,8 +67,8 @@ namespace hocket::commands
         // set_song). Each is planned against the project as the ones before
         // it leave it, and all apply or none does. The entry's description is
         // each changing command's, joined with "; "; commands that change
-        // nothing are left out, and if none changes anything, nothing is
-        // added. Transport commands can't be among them.
+        // nothing are left out, and if none changes anything, or their
+        // changes cancel out, nothing is added. Transport commands can't be among them.
         Result executeAsOne (const std::vector<Command>& commands, const Author& author);
 
         Result beginTransaction (const Author& author, const std::string& name);
