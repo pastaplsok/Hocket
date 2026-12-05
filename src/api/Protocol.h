@@ -18,7 +18,7 @@ namespace hocket::api
 {
     // Bump it when hello, the messages or their formats change in a way the
     // tool definitions don't show.
-    constexpr int protocolVersion = 1;
+    constexpr int protocolVersion = 2; // 2: hello's names follow the naming rules, and messages have limits (bug sweep area 4)
 
     // How long a transaction stays open without a request from its owner
     // (SPEC §3.1). begin_transaction's description gives it, so the DAW and

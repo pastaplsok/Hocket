@@ -330,7 +330,7 @@ TEST_CASE ("area 4 #3: a number out of range is an argument error, and nothing r
 //==============================================================================
 // Finding 5: authors' names.
 
-TEST_CASE ("area 4 #5: hello refuses names that aren't one line, and 'you' and 'others'" * doctest::should_fail())
+TEST_CASE ("area 4 #5: hello refuses names that aren't one line, and 'you' and 'others'")
 {
     Fixture fixture;
 
@@ -350,7 +350,7 @@ TEST_CASE ("area 4 #5: hello refuses names that aren't one line, and 'you' and '
     }
 }
 
-TEST_CASE ("area 4 #5: sessions that would show the same name are numbered, in history and in undo" * doctest::should_fail())
+TEST_CASE ("area 4 #5: sessions that would show the same name are numbered, in history and in undo")
 {
     Fixture fixture;
     auto first = fixture.connectAs ("Claude", "session-1", "my-song");
@@ -380,7 +380,7 @@ TEST_CASE ("area 4 #5: sessions that would show the same name are numbered, in h
     CHECK (lee.hello ("Lee", "session-6").at ("result").at ("author") == "Lee (session 2)");
 }
 
-TEST_CASE ("area 4 #5: the overview tells the model how the history shows it" * doctest::should_fail())
+TEST_CASE ("area 4 #5: the overview tells the model how the history shows it")
 {
     Fixture fixture;
     fixture.connectAs ("Claude", "session-1", "my-song");

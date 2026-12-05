@@ -47,10 +47,21 @@ std::string displayName (const Author& author)
     return author.label.empty() ? author.name : author.name + " (" + author.label + ")";
 }
 
-// Not yet: bug sweep area 4, finding 5.
-bool isReservedName (std::string_view)
+bool isReservedName (std::string_view name)
 {
-    return false;
+    while (! name.empty() && name.front() == ' ')
+        name.remove_prefix (1);
+
+    while (! name.empty() && name.back() == ' ')
+        name.remove_suffix (1);
+
+    std::string lower (name);
+
+    for (auto& c : lower)
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<char> (c - 'A' + 'a');
+
+    return lower == "you" || lower == "others";
 }
 
 std::string nameFor (const Author& author, const Author& reader)

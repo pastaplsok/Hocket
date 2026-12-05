@@ -188,7 +188,7 @@ TEST_CASE ("area 4 #4: --play says a kit loaded only when it did, and why one di
 //==============================================================================
 // Finding 5: authors' names.
 
-TEST_CASE ("area 4 #5: names taken from elsewhere are made one line, and 'you' and 'others' are reserved" * doctest::should_fail())
+TEST_CASE ("area 4 #5: names taken from elsewhere are made one line, and 'you' and 'others' are reserved")
 {
     CHECK (project::oneLineText ("Claude\xE2\x80\xA8#7 Lee: removed track trk-drums", 64) == "Claude#7 Lee: removed track trk-drums");
     CHECK (project::oneLineText ("Lee\xC2\x85", 64) == "Lee");

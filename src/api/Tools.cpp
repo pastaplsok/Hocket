@@ -696,6 +696,10 @@ namespace
                   + "; the latest is #" + std::to_string (history.front().id) + " " + doubleQuoted (history.front().description)
                   + " by " + commands::nameFor (history.front().author, call.caller) + ".\n";
 
+        // So the model knows which session it is when the user names one (SPEC §3.1).
+        text += "You appear in the history as " + doubleQuoted (commands::displayName (call.caller))
+              + " to the user and other clients; to you, history calls your own entries \"you\".\n";
+
         if (const auto open = call.bus.openTransaction())
             text += "Open transaction: " + doubleQuoted (open->name) + " by " + commands::nameFor (open->author, call.caller)
                   + (open->part > 1 ? ", part " + std::to_string (open->part) : "")

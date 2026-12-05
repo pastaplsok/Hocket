@@ -15,6 +15,7 @@
 #include "core/kits/KitCatalog.h"
 #include "core/kits/KitLoads.h"
 #include "core/project/Project.h"
+#include "core/project/Rules.h"
 #include "core/units/Units.h"
 #include "engine/EditSync.h"
 #include "engine/MasterOutput.h"
@@ -185,6 +186,19 @@ namespace
         std::string user = "user";
     };
 
+    // The person's name follows the rules for an author's (SPEC §3.1), as an
+    // API client's does: one line, at most 64 bytes, and not history's words.
+    std::string userNameProblem (const std::string& name)
+    {
+        if (! hocket::project::isOneLineText (name, 64))
+            return "--user: a name is one line of text, 1 to 64 bytes, with no control characters or line breaks, e.g. \"Lee\"";
+
+        if (hocket::commands::isReservedName (name))
+            return "--user: history calls the reader \"you\" and everyone else \"others\", so neither can be a name; use your own, e.g. \"Lee\"";
+
+        return {};
+    }
+
     std::optional<NewOptions> parseNewOptions (const std::vector<std::string>& arguments)
     {
         if (arguments.size() < 3 || arguments[1] != "--new")
@@ -206,6 +220,12 @@ namespace
     int newProject (const NewOptions& options)
     {
         const auto folder = hocket::pathFromUtf8 (options.folder);
+
+        if (const auto problem = userNameProblem (options.user); ! problem.empty())
+        {
+            std::cerr << problem << "\n";
+            return 1;
+        }
 
         if (const auto error = hocket::storage::createProject (folder, { options.user }); ! error.empty())
         {
@@ -327,6 +347,9 @@ namespace
             else
                 return {};
         }
+
+        if (options.error.empty())
+            options.error = userNameProblem (options.user);
 
         return options;
     }
@@ -740,6 +763,7 @@ namespace
         hocket::api::HandlerOptions apiOptions;
         apiOptions.token = token;
         apiOptions.serverName = "hocket-headless";
+        apiOptions.localUser = options.user;
         apiOptions.log = log;
         hocket::api::Handler api (bus, std::move (apiOptions));
 

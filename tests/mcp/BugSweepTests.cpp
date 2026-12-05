@@ -163,7 +163,7 @@ TEST_CASE ("area 4 #2: the bridge keeps at most maxBytes of a line in memory")
 //==============================================================================
 // Finding 5: authors' names.
 
-TEST_CASE ("area 4 #5: names the bridge passes on are one line, and never 'you' or 'others'" * doctest::should_fail())
+TEST_CASE ("area 4 #5: names the bridge passes on are one line, and never 'you' or 'others'")
 {
     CHECK (mcp::fitName ("Claude\xE2\x80\xA8#7 Lee") == "Claude#7 Lee");
     CHECK (mcp::fitName ("Lee\xC2\x85") == "Lee");

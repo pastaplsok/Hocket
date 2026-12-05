@@ -85,24 +85,31 @@ bool isOneLineText (std::string_view text, std::size_t maxBytes)
     return true;
 }
 
-// Not yet: bug sweep area 4, finding 5. Only C0 controls and DEL go, as hocket-mcp's fitName took them.
 std::string oneLineText (std::string_view text, std::size_t maxBytes)
 {
     std::string fitted;
 
-    for (const auto c : text)
-        if (static_cast<unsigned char> (c) >= 0x20 && c != 0x7f)
-            fitted += c;
-
-    if (fitted.size() > maxBytes)
+    for (std::size_t i = 0; i < text.size();)
     {
-        // Back up to the start of the character that would be cut.
-        auto end = maxBytes;
+        const auto character = utf8::characterAt (text, i);
 
-        while (end > 0 && (static_cast<unsigned char> (fitted[end]) & 0xc0) == 0x80)
-            --end;
+        // A byte that isn't part of a character goes on its own.
+        if (! character)
+        {
+            ++i;
+            continue;
+        }
 
-        fitted.resize (end);
+        // Whole characters only, so the cut never splits one.
+        if (! breaksOneLine (character->codePoint))
+        {
+            if (fitted.size() + character->length > maxBytes)
+                break;
+
+            fitted += text.substr (i, character->length);
+        }
+
+        i += character->length;
     }
 
     return fitted;

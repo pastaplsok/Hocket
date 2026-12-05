@@ -3,6 +3,7 @@
 #include "api/TokenFile.h"
 #include "api/Tools.h"
 #include "core/Paths.h"
+#include "core/commands/Commands.h"
 #include "core/project/Rules.h"
 #include "core/project/StrictJson.h"
 
@@ -372,8 +373,9 @@ std::string authorName (std::string_view clientName)
     if (clientName == "claude-code")
         return "Claude";
 
+    // History's words for the reader and everyone else are no client's name (SPEC §3.1).
     const auto fitted = fitName (clientName);
-    return fitted.empty() ? "MCP client" : fitted;
+    return fitted.empty() || commands::isReservedName (fitted) ? "MCP client" : fitted;
 }
 
 std::string fitName (std::string_view text)

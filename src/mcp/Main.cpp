@@ -6,6 +6,7 @@
 #include "api/Protocol.h"
 #include "api/TokenFile.h"
 #include "core/Paths.h"
+#include "core/commands/Commands.h"
 #include "mcp/Bridge.h"
 #include "platform/Platform.h"
 
@@ -26,8 +27,9 @@ namespace
                "to it on stdin and stdout; it forwards their tool calls to the Hocket that's running.\n"
                "See docs/connecting-claude-code.md.\n"
                "\n"
-               "  --name <name>        the client's name in Hocket's history. Default: \"Claude\" for\n"
-               "                       Claude Code, otherwise the name the client gives\n"
+               "  --name <name>        the client's name in Hocket's history (not \"you\" or \"others\",\n"
+               "                       history's words). Default: \"Claude\" for Claude Code,\n"
+               "                       otherwise the name the client gives\n"
                "  --label <label>      tells two clients with the same name apart, e.g. \"drums\".\n"
                "                       Default: the name of the folder it's started in\n"
                "  --token-file <file>  where to find Hocket's port and token. Default:\n"
@@ -49,7 +51,8 @@ namespace
         {
             const auto hasValue = i + 1 < arguments.size();
 
-            if (arguments[i] == "--name" && hasValue && ! hocket::mcp::fitName (arguments[i + 1]).empty())
+            if (arguments[i] == "--name" && hasValue && ! hocket::mcp::fitName (arguments[i + 1]).empty()
+                && ! hocket::commands::isReservedName (hocket::mcp::fitName (arguments[i + 1])))
                 options.name = arguments[++i];
             else if (arguments[i] == "--label" && hasValue)
                 options.label = arguments[++i];

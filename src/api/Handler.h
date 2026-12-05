@@ -86,11 +86,28 @@ namespace hocket::api
         std::string fingerprint = buildFingerprint();
         std::map<int, std::optional<commands::Author>> connections; // nullopt until hello
         std::vector<Client> clients;
+
+        // Every session that has said hello while Hocket runs, with the label
+        // it gave and the one it shows under, so its number stays.
+        struct Named
+        {
+            std::string name;
+            std::string session;
+            std::string given;
+            std::string label;
+        };
+
+        std::vector<Named> named;
         nlohmann::json handlingId; // the ID of the request being handled, once read: for an internal error's reply
 
         Reply handleRequest (int connectionId, std::string_view message);
         Reply internalError (int connectionId, std::string_view message, const std::string& what);
         Client* findClient (const commands::Author& author);
+
+        // The label the author shows under: its own, unless another session,
+        // or the person at the DAW, already shows as that name and label; then
+        // with ", session 2" (or 3, and so on) added (SPEC §3.1).
+        std::string labelFor (const commands::Author& author);
         void forgetIfDone (const commands::Author& author);
         // `when` starts the note to the client ("when you disconnected"); `reason` is for the log.
         void interrupt (Client& client, const std::string& when, const std::string& reason);
