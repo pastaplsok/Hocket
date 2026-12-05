@@ -260,7 +260,7 @@ TEST_CASE ("a Hocket from another build turns the bridge away, saying what to do
     CHECK (contains (client.text ("history"), "different builds"));
 }
 
-TEST_CASE ("a call Hocket doesn't answer in time is an error, and its late answer is dropped")
+TEST_CASE ("a call Hocket doesn't answer in time is an error, and its late answer is told with the next result")
 {
     Fixture fixture;
     testing::FakeHocket hocket (fixture.tokenFile, testPort, demoProject());
@@ -277,9 +277,10 @@ TEST_CASE ("a call Hocket doesn't answer in time is an error, and its late answe
     CHECK (result.at ("content")[0].at ("text") == "Hocket didn't answer within 1 second. It may or may not have carried out the call, "
                                                      "so check with history before trying again.");
 
-    // The write is still carried out once Hocket gets to it; the next call gets its own answer.
+    // The write is still carried out once Hocket gets to it; the next call gets its own answer, and says so.
     hocket.pause (false);
-    CHECK (client.text ("history") == "The only entry:\n#1 you: wrote clip clp-bass (1 note)");
+    CHECK (client.text ("history") == "The only entry:\n#1 you: wrote clip clp-bass (1 note)\n\nNote: your earlier write_clip call, which "
+                                      "Hocket didn't answer in time, was carried out after all: #1 wrote clip clp-bass (1 note)");
 }
 
 TEST_CASE ("protocol mistakes get JSON-RPC errors, and notifications get no reply")

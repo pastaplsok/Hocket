@@ -8,6 +8,8 @@
 #include <condition_variable>
 #include <mutex>
 #include <optional>
+#include <utility>
+#include <vector>
 
 namespace hocket::api
 {
@@ -23,6 +25,7 @@ struct Client::State
     std::string error;         // why the connection failed or closed, if IXWebSocket says
     std::int64_t awaiting = 0; // the ID of the request waiting for its response; 0 for none
     std::optional<Json> response;
+    std::vector<Json> late; // answers to requests no longer waited for, in the order they came
 };
 
 Client::Client()
@@ -76,13 +79,18 @@ std::string Client::connect (int port, std::chrono::milliseconds timeout)
                 // Hocket's limits (SPEC §4.1); a reply that breaks them is dropped.
                 auto json = project::readJson (message->str).value.value_or (Json (Json::value_t::discarded));
 
-                if (shared->awaiting == 0 || ! json.is_object() || ! json.contains ("id"))
+                if (! json.is_object() || ! json.contains ("id"))
                     return;
 
                 const auto& id = json.at ("id");
 
-                if ((id.is_number_integer() && id.get<std::int64_t>() == shared->awaiting) || (id.is_null() && json.contains ("error")))
+                if (shared->awaiting != 0
+                    && ((id.is_number_integer() && id.get<std::int64_t>() == shared->awaiting) || (id.is_null() && json.contains ("error"))))
                     shared->response = std::move (json);
+                else if (id.is_number_integer() && (json.contains ("result") || json.contains ("error")))
+                    shared->late.push_back (std::move (json)); // kept for takeLateResponses
+                else
+                    return;
 
                 break;
             }
@@ -120,9 +128,10 @@ bool Client::isOpen() const
 Client::Response Client::request (const std::string& method, const Json& params, std::chrono::milliseconds timeout)
 {
     if (! isOpen())
-        return { Status::closed, {} };
+        return { Status::closed, {}, 0 };
 
     const auto id = nextId++;
+    const auto answer = [id] (Status status, Json message = {}) { return Response { status, std::move (message), id }; };
 
     {
         std::lock_guard lock (state->mutex);
@@ -135,16 +144,22 @@ Client::Response Client::request (const std::string& method, const Json& params,
     const Json message { { "jsonrpc", "2.0" }, { "id", id }, { "method", method }, { "params", params } };
 
     if (! socket->sendText (message.dump (-1, ' ', false, Json::error_handler_t::replace)).success)
-        return { Status::closed, {} };
+        return answer (Status::closed);
 
     std::unique_lock lock (state->mutex);
     state->changed.wait_for (lock, timeout, [this] { return state->response.has_value() || state->closed; });
     state->awaiting = 0;
 
     if (state->response)
-        return { Status::answered, std::move (*state->response) };
+        return answer (Status::answered, std::move (*state->response));
 
-    return { state->closed ? Status::closed : Status::timedOut, {} };
+    return answer (state->closed ? Status::closed : Status::timedOut);
+}
+
+std::vector<Json> Client::takeLateResponses()
+{
+    std::lock_guard lock (state->mutex);
+    return std::exchange (state->late, {});
 }
 
 void Client::close()

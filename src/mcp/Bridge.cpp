@@ -268,6 +268,8 @@ std::string Bridge::callTool (const Json& id, const Json& params)
 
     if (response.status == api::Client::Status::timedOut)
     {
+        // Its answer may yet come, and the next result says what it said.
+        unanswered[response.id] = name;
         log (name + " got no answer within " + seconds (options.replyTimeout));
         return resultReply (id, toolError ("Hocket didn't answer within " + seconds (options.replyTimeout) + "." + changes));
     }
@@ -280,6 +282,11 @@ std::string Bridge::callTool (const Json& id, const Json& params)
     }
 
     auto result = response.message.contains ("result") ? response.message.at ("result") : Json::object();
+
+    // What answers to earlier calls that came too late said (SPEC §6.3).
+    if (result.is_object() && result.contains ("content") && result.at ("content").is_array())
+        for (auto& note : lateNotes())
+            result["content"].push_back ({ { "type", "text" }, { "text", std::move (note) } });
 
     // Tell the model, once, that what it knew about the project may be out of date.
     if (restarted && result.is_object() && result.contains ("content") && result.at ("content").is_array())
@@ -294,6 +301,58 @@ std::string Bridge::callTool (const Json& id, const Json& params)
     return resultReply (id, std::move (result));
 }
 
+std::vector<std::string> Bridge::lateNotes()
+{
+    std::vector<std::string> notes;
+
+    for (const auto& late : api.takeLateResponses())
+    {
+        const auto id = late.at ("id").get<std::int64_t>();
+        const auto call = unanswered.find (id);
+
+        if (call == unanswered.end())
+            continue;
+
+        const auto tool = call->second;
+        unanswered.erase (call);
+
+        // A change, carried out or not, is worth saying; what a read said is stale now.
+        const auto changes = ! api::isReadOnlyTool (tool);
+        const auto earlier = "Note: your earlier " + tool + " call, which Hocket didn't answer in time, was ";
+
+        if (late.contains ("error"))
+        {
+            if (changes)
+                notes.push_back (earlier + "answered after all, with an error: " + errorMessage (late));
+
+            continue;
+        }
+
+        const auto& result = late.at ("result");
+
+        if (! result.is_object() || ! result.contains ("content") || ! result.at ("content").is_array())
+            continue;
+
+        const auto& content = result.at ("content");
+        const auto isError = result.contains ("isError") && result.at ("isError") == true;
+
+        for (std::size_t i = 0; i < content.size(); ++i)
+        {
+            if (! content[i].is_object() || ! content[i].contains ("text") || ! content[i].at ("text").is_string())
+                continue;
+
+            const auto text = content[i].at ("text").get<std::string>();
+
+            if (i == 0 && changes)
+                notes.push_back (earlier + (isError ? "answered after all, with an error: " : "carried out after all: ") + text.substr (0, text.find ('\n')));
+            else if (text.starts_with ("Note: ")) // what Hocket had to tell the client, an interrupted transaction say
+                notes.push_back (text);
+        }
+    }
+
+    return notes;
+}
+
 std::string Bridge::connect()
 {
     // Read on every call: a restarted DAW has a new port and token, and the
@@ -304,6 +363,7 @@ std::string Bridge::connect()
         return {};
 
     api.close();
+    unanswered.clear(); // their answers would come on the connection just closed
 
     if (! info)
     {

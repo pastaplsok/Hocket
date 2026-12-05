@@ -20,6 +20,8 @@
 #include <filesystem>
 #include <functional>
 #include <istream>
+#include <map>
+#include <vector>
 #include <string>
 #include <string_view>
 
@@ -59,12 +61,18 @@ namespace hocket::mcp
         api::Client api;
         std::string lastToken; // of the DAW last connected to; a new one means it restarted
         bool restarted = false; // not yet told to the model
+        std::map<std::int64_t, std::string> unanswered; // the tool each request that timed out called, by the request's ID
 
         std::string handleRequest (std::string_view message);
         std::string internalError (std::string_view message, const std::string& what);
         nlohmann::json initialize (const nlohmann::json& params);
         std::string callTool (const nlohmann::json& id, const nlohmann::json& params);
         std::string connect(); // returns an error for the model, or an empty string
+
+        // What the answers that came too late, since the last result, said:
+        // whether a change was carried out after all, and Hocket's own notes
+        // (an interrupted transaction, say), each once (SPEC §6.3).
+        std::vector<std::string> lateNotes();
         void log (const std::string& message) const;
     };
 

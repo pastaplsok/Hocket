@@ -197,7 +197,7 @@ TEST_CASE ("area 4 #6: a call Hocket doesn't answer in time says what to check f
 //==============================================================================
 // Finding 7: a note about an interrupted transaction could be lost.
 
-TEST_CASE ("area 4 #7: what a late answer says reaches the model with the next result" * doctest::should_fail())
+TEST_CASE ("area 4 #7: what a late answer says reaches the model with the next result")
 {
     Fixture fixture;
     testing::FakeHocket hocket (fixture.tokenFile, testPort, demoProject(), 1s);
@@ -226,7 +226,7 @@ TEST_CASE ("area 4 #7: what a late answer says reaches the model with the next r
     CHECK_FALSE (contains (client.text ("list_saves"), "wrote bridge"));
 }
 
-TEST_CASE ("area 4 #7: a change answered late is said to have been carried out, with the next result" * doctest::should_fail())
+TEST_CASE ("area 4 #7: a change answered late is said to have been carried out, with the next result")
 {
     Fixture fixture;
     testing::FakeHocket hocket (fixture.tokenFile, testPort, demoProject());
