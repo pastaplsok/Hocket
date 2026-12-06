@@ -1,4 +1,5 @@
 #include "api/Tools.h"
+#include "core/Quoting.h"
 #include "api/TextChanges.h"
 #include "core/notes/NotesPatch.h"
 #include "core/notes/NotesSyntax.h"
@@ -10,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <set>
 
 namespace hocket::api
 {
@@ -56,15 +58,6 @@ namespace
             text.remove_suffix (1);
 
         return std::string (text);
-    }
-
-    std::string lowercase (std::string text)
-    {
-        for (auto& c : text)
-            if (c >= 'A' && c <= 'Z')
-                c = static_cast<char> (c - 'A' + 'a');
-
-        return text;
     }
 
     // As in .notes: "1bar", "4bars"
@@ -140,7 +133,7 @@ namespace
             const auto item = trimmed (std::string_view (text).substr (start, end - start));
             start = end + 1;
 
-            const auto what = "set_track: drum_map's " + doubleQuoted (item) + " isn't a change; ";
+            const auto what = "set_track: drum_map's " + quotedInput (item, '"') + " isn't a change; ";
             const std::string how = "write name=note to name a note (\"rim=37\"), -name to remove a name (\"-cabasa\"), and start with standard or empty "
                              "to begin from that map instead of the track's, e.g. \"standard, rim=37, -cabasa\"";
 
@@ -183,7 +176,7 @@ namespace
 
             if (problem != std::errc() || end2 != noteText.data() + noteText.size())
             {
-                error = "set_track: drum_map's " + doubleQuoted (item) + " needs a MIDI note number after the =, 0 to 127, e.g. \"rim=37\"";
+                error = "set_track: drum_map's " + quotedInput (item, '"') + " needs a MIDI note number after the =, 0 to 127, e.g. \"rim=37\"";
                 return std::nullopt;
             }
 
@@ -550,10 +543,10 @@ namespace
             const auto* parameter = std::ranges::find (parameters, key, &Parameter::name);
 
             if (parameter == parameters.end())
-                return prefix + "there's no argument " + singleQuoted (key) + "; " + takes;
+                return prefix + "there's no argument " + quotedInput (key) + "; " + takes;
 
             if (! hasType (value, parameter->type))
-                return prefix + singleQuoted (key) + " must be " + typeText (parameter->type) + ", not " + value.dump();
+                return prefix + singleQuoted (key) + " must be " + typeText (parameter->type) + ", not " + excerpt (value.dump (-1, ' ', false, Json::error_handler_t::replace));
         }
 
         for (const auto& parameter : parameters)
@@ -696,6 +689,10 @@ namespace
                   + "; the latest is #" + std::to_string (history.front().id) + " " + doubleQuoted (history.front().description)
                   + " by " + commands::nameFor (history.front().author, call.caller) + ".\n";
 
+        // So the model knows which session it is when the user names one (SPEC §3.1).
+        text += "You appear in the history as " + doubleQuoted (commands::displayName (call.caller))
+              + " to the user and other clients; to you, history calls your own entries \"you\".\n";
+
         if (const auto open = call.bus.openTransaction())
             text += "Open transaction: " + doubleQuoted (open->name) + " by " + commands::nameFor (open->author, call.caller)
                   + (open->part > 1 ? ", part " + std::to_string (open->part) : "")
@@ -725,9 +722,9 @@ namespace
 
         if (! first || ! last)
             error = "read_clip: 'bars' is a bar of the clip, or a range of them, counted as its positions count them: \"5\" or \"5-8\", not "
-                  + doubleQuoted (text);
+                  + quotedInput (text, '"');
         else if (*first < 1 || *last > clipBars || *first > *last)
-            error = "read_clip: 'bars' " + doubleQuoted (text) + " isn't in the clip: " + clipBarsText + ", so bars run from 1 to "
+            error = "read_clip: 'bars' " + quotedInput (text, '"') + " isn't in the clip: " + clipBarsText + ", so bars run from 1 to "
                   + std::to_string (clipBars);
         else
             return std::pair { *first, *last };
@@ -963,25 +960,44 @@ namespace
         else
             content = commands::CopyOf { stringArgument (arguments, "copy_of") };
 
-        const auto& project = call.bus.project();
-        const auto before = project::write (project);
-        const auto result = call.bus.execute (commands::AddClip { stringArgument (arguments, "track_id"), stringArgument (arguments, "start"),
-                                                                  std::move (content), stringArgument (arguments, "id"), stringArgument (arguments, "file") },
+        const auto trackId = stringArgument (arguments, "track_id");
+        std::set<std::string> before;
+
+        if (const auto* track = project::findTrack (call.bus.project(), trackId))
+            for (const auto& clip : track->clips)
+                before.insert (clip.id);
+
+        const auto result = call.bus.execute (commands::AddClip { trackId, stringArgument (arguments, "start"), std::move (content),
+                                                                  stringArgument (arguments, "id"), stringArgument (arguments, "file") },
                                               call.caller);
 
-        if (! result.ok || ! arguments.contains ("notes"))
+        if (! result.ok)
             return fromBus (result);
 
         // The new clip is the one the track didn't have.
-        const auto* track = project::findTrack (call.bus.project(), stringArgument (arguments, "track_id"));
-        std::string notices;
+        const auto& project = call.bus.project();
+        const auto* track = project::findTrack (project, trackId);
+        const project::Clip* added = nullptr;
 
         if (track != nullptr)
             for (const auto& clip : track->clips)
-                if (project::findClip (call.bus.project(), clip.id) != nullptr && result.message.find (" " + clip.id + " ") != std::string::npos)
-                    notices = clipNotices (call.bus, clip.id);
+                if (! before.contains (clip.id))
+                    added = &clip;
 
-        return success (result.message + notices);
+        if (added == nullptr)
+            return fromBus (result);
+
+        // What write_clip says (SPEC §6.4): how text sent was stored, and the drum notes without names or pieces.
+        std::string stored;
+
+        if (const auto sent = optionalString (arguments, "notes"))
+        {
+            const auto changes = describeChanges (*sent, notes::write (project::notesOf (project, *added), project.meter, project::drumMapOf (*track)));
+            stored = changes.empty() ? "Stored exactly as you sent it."
+                                     : "Stored in canonical form, which differs from what you sent: " + changes + ". read_clip returns the stored text.";
+        }
+
+        return clipWritten (call, result, added->id, stored);
     }
 
     ToolResult moveClip (const Call& call)
@@ -1157,7 +1173,7 @@ namespace
                 steps.push_back (commands::SetLoopRegion { trimmed (region->substr (0, to)), trimmed (region->substr (to + 4)) });
             else
                 return failure ("transport: 'loop_region' is a start and an end, \"5.1 to 9.1\", or \"whole song\" to play the whole song, not "
-                                + doubleQuoted (*region));
+                                + quotedInput (*region, '"'));
         }
 
         if (const auto loop = optionalBool (arguments, "loop"))
@@ -1173,7 +1189,7 @@ namespace
             else if (*action == "stop")
                 steps.push_back (commands::Stop {});
             else
-                return failure ("transport: 'action' must be \"play\" or \"stop\", not " + doubleQuoted (*action));
+                return failure ("transport: 'action' must be \"play\" or \"stop\", not " + quotedInput (*action, '"'));
         }
 
         // In order, each saying what it did; one that fails stops the rest, and says which were done.
@@ -1238,8 +1254,8 @@ namespace
             if (*author == "others")
                 return entry.author != call.caller;
 
-            const auto wanted = lowercase (*author);
-            return lowercase (commands::displayName (entry.author)) == wanted || lowercase (commands::nameFor (entry.author, call.caller)) == wanted;
+            const auto wanted = commands::nameKey (*author);
+            return commands::nameKey (commands::displayName (entry.author)) == wanted || commands::nameKey (commands::nameFor (entry.author, call.caller)) == wanted;
         };
 
         for (const auto& entry : all)
@@ -1397,8 +1413,9 @@ namespace
                readClip },
 
         Tool { "write_clip", false,
-               "Replaces all of a clip's notes with new .notes text. If Hocket is playing, the change is heard on the next pass "
-               "of the loop. The text is checked first: if anything is wrong, nothing changes and the result lists every "
+               "Replaces all of a clip's notes with new .notes text. If Hocket is playing, the change is heard as the playhead "
+               "reaches it: a note it adds starts the next time the playhead reaches its start, and a sounding note it takes away "
+               "stops. The text is checked first: if anything is wrong, nothing changes and the result lists every "
                "problem as line:column. The result names the new history entry, and says whether Hocket stored the text "
                "exactly as sent or reformatted it to canonical form.\n"
                "\n"
@@ -1469,7 +1486,8 @@ namespace
                "Adds a clip to a track at a song position. Give exactly one of: bars, for an empty clip that many bars long; notes, "
                ".notes text as write_clip takes it; linked_to, a clip whose .notes file it shares, so editing either edits both; or "
                "copy_of, a clip whose notes it copies into a file of its own. Clips on a track can't overlap. Hocket makes the new "
-               "clip's ID and file name unless you give them; the result names them.",
+               "clip's ID and file name unless you give them; the result names them, and says what write_clip's would: whether "
+               "notes text was stored as sent, and on a drums track the notes its drum map doesn't name or its kit can't play.",
                R"({
                     "type": "object",
                     "properties": {
@@ -1775,6 +1793,28 @@ bool isReadOnlyTool (std::string_view name)
 {
     const auto* tool = findTool (name);
     return tool != nullptr && tool->readOnly;
+}
+
+bool isReadOnlyCall (std::string_view name, const Json& arguments)
+{
+    return isReadOnlyTool (name) || (name == "transport" && (arguments.is_null() || (arguments.is_object() && arguments.empty())));
+}
+
+std::string howToCheck (std::string_view name)
+{
+    if (isReadOnlyTool (name))
+        return {};
+
+    if (name == "save")
+        return "check with get_project_overview, which says whether anything is unsaved, before trying again";
+
+    if (name == "transport")
+        return "check with get_project_overview, which shows the transport, before trying again";
+
+    if (name == "begin_transaction" || name == "commit" || name == "rollback")
+        return "check with get_project_overview, which shows any open transaction and the latest history entry, before trying again";
+
+    return "check with history before trying again";
 }
 
 std::string durationText (std::chrono::seconds duration)

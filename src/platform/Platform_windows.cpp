@@ -16,6 +16,7 @@
 #include <io.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <utility>
 #include <vector>
@@ -177,13 +178,52 @@ namespace
 
         return message.empty() ? "Windows error " + std::to_string (code) : message;
     }
+
+    // Another program holding a file a moment, as a virus scanner does just
+    // after a file is written (or an indexer, or a sync client), makes Windows
+    // refuse to open, replace, rename or delete it, or to rename the folder
+    // it's in: access denied, or a sharing violation (PR #4's review, finding
+    // 2). Such a refusal is tried again, for up to about half a second; any
+    // other fails at once, and one that lasts fails with what Windows said
+    // last, as it did before. It runs on the message thread, so it's kept short.
+    constexpr auto retryFor = std::chrono::milliseconds (500);
+
+    // Runs `attempt`, which returns whether it worked and leaves Windows'
+    // last error set when it didn't, until it works, fails for another
+    // reason, or retryFor has passed. The last error is the attempt's.
+    template <typename Attempt>
+    bool withRetries (Attempt&& attempt)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + retryFor;
+
+        for (DWORD pause = 1;; pause = std::min<DWORD> (pause * 2, 50))
+        {
+            if (attempt())
+                return true;
+
+            const auto error = GetLastError();
+
+            if ((error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION)
+                || std::chrono::steady_clock::now() + std::chrono::milliseconds (pause) > deadline)
+            {
+                SetLastError (error);
+                return false;
+            }
+
+            Sleep (pause);
+        }
+    }
 }
 
 std::string writeFileToDisk (const std::filesystem::path& file, std::string_view bytes)
 {
-    const auto handle = CreateFileW (file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    auto handle = INVALID_HANDLE_VALUE;
 
-    if (handle == INVALID_HANDLE_VALUE)
+    if (! withRetries ([&handle, &file]
+        {
+            handle = CreateFileW (file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            return handle != INVALID_HANDLE_VALUE;
+        }))
         return lastErrorMessage();
 
     std::string error;
@@ -236,7 +276,7 @@ namespace
 
 std::string replaceFile (const std::filesystem::path& from, const std::filesystem::path& to)
 {
-    if (! MoveFileExW (from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+    if (! withRetries ([&] { return MoveFileExW (from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE; }))
         return lastErrorMessage();
 
     flushRenamed (to);
@@ -245,11 +285,21 @@ std::string replaceFile (const std::filesystem::path& from, const std::filesyste
 
 std::string moveFile (const std::filesystem::path& from, const std::filesystem::path& to)
 {
-    // Without MOVEFILE_REPLACE_EXISTING, it fails if `to` exists.
-    if (! MoveFileExW (from.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH))
+    // Without MOVEFILE_REPLACE_EXISTING, it fails if `to` exists, at once:
+    // that's no refusal that passes.
+    if (! withRetries ([&] { return MoveFileExW (from.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH) != FALSE; }))
         return lastErrorMessage();
 
     flushRenamed (to);
+    return {};
+}
+
+std::string removeFile (const std::filesystem::path& file)
+{
+    if (! withRetries ([&file] { return DeleteFileW (file.c_str()) != FALSE; }) && GetLastError() != ERROR_FILE_NOT_FOUND
+        && GetLastError() != ERROR_PATH_NOT_FOUND)
+        return lastErrorMessage();
+
     return {};
 }
 

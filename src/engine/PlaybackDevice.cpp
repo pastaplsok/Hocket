@@ -1,4 +1,5 @@
 #include "engine/PlaybackDevice.h"
+#include "core/Quoting.h"
 
 #include <algorithm>
 #include <memory>
@@ -72,7 +73,7 @@ namespace
         }
 
         const auto hint = didYouMean (names, driver);
-        error = "there's no driver called '" + driver + "'; " + (hint.empty() ? "the" : hint + "The") + " drivers are " + quotedList (names);
+        error = "there's no driver called " + quotedInput (driver) + "; " + (hint.empty() ? "the" : hint + "The") + " drivers are " + quotedList (names);
         return nullptr;
     }
 
@@ -81,7 +82,7 @@ namespace
         const auto outputs = type.getDeviceNames (false);
         const auto hint = didYouMean (outputs, device);
 
-        return type.getTypeName().toStdString() + " has no output device called '" + device + "'; " + (hint.empty() ? "its" : hint + "Its")
+        return type.getTypeName().toStdString() + " has no output device called " + quotedInput (device) + "; " + (hint.empty() ? "its" : hint + "Its")
              + " output devices are " + quotedList (outputs);
     }
 

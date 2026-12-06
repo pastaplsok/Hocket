@@ -144,3 +144,131 @@ TEST_CASE ("on Windows, replaceFile fails while another program has the file ope
     CHECK (readTextFile (from) == "new");
 }
 #endif
+
+
+//==============================================================================
+// PR #4's review (2026-12-05), finding 2: renaming a folder just after its
+// files were written was sometimes refused ("Access is denied") for a few
+// milliseconds, which failed a recovery copy; a save's kept copy is named the
+// same way, and saving replaces and deletes files too. Something outside
+// Hocket holding a file a moment, as a virus scanner does, is now waited out
+// for up to about half a second.
+#ifdef _WIN32
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
+    #ifndef WIN32_LEAN_AND_MEAN
+        #define WIN32_LEAN_AND_MEAN
+    #endif
+    #include <windows.h>
+
+    #include <thread>
+
+namespace
+{
+    // Another program holding a file for a while, without letting others
+    // delete it (with `share` 0, without letting them open it at all), then
+    // letting it go, on a thread of its own.
+    class HeldFor
+    {
+    public:
+        HeldFor (const std::filesystem::path& file, std::chrono::milliseconds time, DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE)
+            : handle (CreateFileW (file.c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr))
+        {
+            REQUIRE (handle != INVALID_HANDLE_VALUE);
+            thread = std::thread ([this, time]
+            {
+                std::this_thread::sleep_for (time);
+                CloseHandle (handle);
+            });
+        }
+
+        ~HeldFor() { thread.join(); }
+
+        HeldFor (const HeldFor&) = delete;
+        HeldFor& operator= (const HeldFor&) = delete;
+
+    private:
+        HANDLE handle;
+        std::thread thread;
+    };
+
+    using Clock = std::chrono::steady_clock;
+    constexpr auto aMoment = std::chrono::milliseconds (150);
+}
+
+TEST_CASE ("review #2: moveFile renames a folder while another program holds a file in it for a moment")
+{
+    const testing::TemporaryFolder folder (testing::unicodeName);
+    const auto writing = in (folder, "writing 2");
+    const auto finished = in (folder, "2");
+    std::filesystem::create_directories (writing / "clips");
+    REQUIRE (platform::writeFileToDisk (writing / "clips" / "bass.notes", "@length 1bar\n").empty());
+
+    {
+        HeldFor scanned (writing / "clips" / "bass.notes", aMoment);
+        CHECK (platform::moveFile (writing, finished).empty());
+    }
+
+    CHECK (readTextFile (finished / "clips" / "bass.notes") == "@length 1bar\n");
+}
+
+TEST_CASE ("review #2: replaceFile, writeFileToDisk and removeFile wait out another program holding the file for a moment")
+{
+    const testing::TemporaryFolder folder (testing::unicodeName);
+    const auto from = in (folder, "new");
+    const auto to = in (folder, "held " + testing::unicodeName);
+    REQUIRE (platform::writeFileToDisk (from, "new").empty());
+    REQUIRE (platform::writeFileToDisk (to, "old").empty());
+
+    {
+        HeldFor scanned (to, aMoment);
+        CHECK (platform::replaceFile (from, to).empty());
+    }
+
+    CHECK (readTextFile (to) == "new");
+
+    {
+        HeldFor locked (to, aMoment, 0);
+        CHECK (platform::writeFileToDisk (to, "newer").empty());
+    }
+
+    CHECK (readTextFile (to) == "newer");
+
+    {
+        HeldFor scanned (to, aMoment);
+        CHECK (platform::removeFile (to).empty());
+    }
+
+    CHECK_FALSE (std::filesystem::exists (to));
+    CHECK (platform::removeFile (to).empty()); // gone already
+}
+
+TEST_CASE ("review #2: a file held for longer fails as before, after about half a second; a move that can never work fails at once")
+{
+    const testing::TemporaryFolder folder (testing::unicodeName);
+    const auto from = in (folder, "new");
+    const auto to = in (folder, "held");
+    REQUIRE (platform::writeFileToDisk (from, "new").empty());
+    REQUIRE (platform::writeFileToDisk (to, "old").empty());
+
+    {
+        HeldFor editor (to, std::chrono::seconds (2));
+        const auto start = Clock::now();
+        const auto problem = platform::replaceFile (from, to);
+        const auto took = Clock::now() - start;
+
+        CHECK_FALSE (problem.empty());
+        MESSAGE ("Windows says: ", problem, " after ", std::chrono::duration_cast<std::chrono::milliseconds> (took).count(), " ms");
+        CHECK (took >= std::chrono::milliseconds (400));
+        CHECK (took < std::chrono::milliseconds (1500));
+    }
+
+    CHECK (readTextFile (to) == "old");
+
+    // Over a file that's there: refused at once, as it always will be.
+    const auto start = Clock::now();
+    CHECK_FALSE (platform::moveFile (from, to).empty());
+    CHECK (Clock::now() - start < std::chrono::milliseconds (100));
+}
+#endif

@@ -47,6 +47,12 @@ namespace hocket::platform
     // installed next to it (the bundled drum kits) are found.
     std::filesystem::path currentProgramFolder();
 
+    // These file operations (writeFileToDisk, replaceFile, moveFile and
+    // removeFile) wait out another program holding a file a moment, as a
+    // virus scanner does just after a file is written: on Windows, a refusal
+    // for access or sharing is tried again for up to about half a second,
+    // then fails with what Windows said, as anything else does at once.
+
     // Writes `bytes` to `file`, replacing any file of that name, and returns
     // only once they're on the disk, so a crash or power cut afterwards can't
     // leave it empty or partial. Returns what went wrong, or empty; on failure
@@ -57,7 +63,7 @@ namespace hocket::platform
     // finds the old file or the new one, never neither, nor part of one. `to`
     // need not exist. Returns what went wrong, or empty. On Windows it fails
     // while another program has `to` open without letting others delete it,
-    // as some editors do.
+    // as some editors do, once it has waited half a second for it to let go.
     //
     // A crash or power cut leaves the rename done or not, never half-done.
     // Windows doesn't promise a rename is on the disk when it returns, so
@@ -71,6 +77,10 @@ namespace hocket::platform
     // Returns what went wrong, or empty. Flushed at its new name as
     // replaceFile's is, with the same caveat.
     std::string moveFile (const std::filesystem::path& from, const std::filesystem::path& to);
+
+    // Deletes a file. Returns what went wrong, or empty; a file that isn't
+    // there is gone already, so that's no error.
+    std::string removeFile (const std::filesystem::path& file);
 
     // The longest path the OS takes without long-path support: 260 UTF-16
     // units on Windows, the terminating null included.

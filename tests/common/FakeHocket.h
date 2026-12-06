@@ -30,8 +30,9 @@ namespace hocket::testing
     {
     public:
         // Serves the project on the first free port from firstPort, and writes the token file.
-        FakeHocket (const std::filesystem::path& tokenFile, int firstPort, project::Project projectToServe)
-            : file (tokenFile), project (std::move (projectToServe))
+        FakeHocket (const std::filesystem::path& tokenFile, int firstPort, project::Project projectToServe,
+                    std::chrono::seconds idleTimeout = api::defaultIdleTimeout)
+            : file (tokenFile), project (std::move (projectToServe)), idle (idleTimeout)
         {
             thread = std::thread ([this, firstPort] { run (firstPort); });
 
@@ -76,6 +77,18 @@ namespace hocket::testing
             changed.notify_all();
         }
 
+        // Runs the handler's idle check on its thread, as --play's timer does,
+        // after anything already waiting there.
+        void checkIdle()
+        {
+            {
+                std::lock_guard lock (mutex);
+                queue.push_back ([this] { handler->checkIdle(); });
+            }
+
+            changed.notify_all();
+        }
+
         // Whether the handler or server has logged a line containing this.
         bool logged (std::string_view part)
         {
@@ -86,6 +99,8 @@ namespace hocket::testing
     private:
         std::filesystem::path file;
         project::Project project;
+        std::chrono::seconds idle;
+        api::Handler* handler = nullptr; // on its thread, while it runs
         const std::string token = api::makeToken();
         api::ApiInfo info;
         std::thread thread;
@@ -113,8 +128,10 @@ namespace hocket::testing
 
             api::HandlerOptions handlerOptions;
             handlerOptions.token = token;
+            handlerOptions.idleTimeout = idle;
             handlerOptions.log = [this] (const std::string& line) { log (line); };
-            api::Handler handler (bus, std::move (handlerOptions));
+            api::Handler apiHandler (bus, std::move (handlerOptions));
+            handler = &apiHandler;
 
             const auto post = [this] (std::function<void()> function)
             {
@@ -126,7 +143,7 @@ namespace hocket::testing
                 changed.notify_all();
             };
 
-            api::Server server (handler, post, { firstPort, 10, [this] (const std::string& line) { log (line); } });
+            api::Server server (apiHandler, post, { firstPort, 10, [this] (const std::string& line) { log (line); } });
             const auto error = server.start();
 
             {

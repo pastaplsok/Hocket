@@ -356,6 +356,7 @@ TEST_CASE ("get_project_overview summarizes the project")
               "Installed kits: none, so a drum sampler has nothing to play.\n"
               "\n"
               "History: empty; nothing has changed since Hocket opened the project.\n"
+              "You appear in the history as \"Claude\" to the user and other clients; to you, history calls your own entries \"you\".\n"
               "No transaction is open. Nothing is unsaved.\n");
 
     client.call ("begin_transaction", { { "name", "wrote bridge" } });
@@ -458,6 +459,7 @@ TEST_CASE ("the overview and read_clip show linked clips, mix settings, and what
               "Installed kits: none, so a drum sampler has nothing to play.\n"
               "\n"
               "History: empty; nothing has changed since Hocket opened the project.\n"
+              "You appear in the history as \"Claude\" to the user and other clients; to you, history calls your own entries \"you\".\n"
               "No transaction is open. Nothing is unsaved.\n");
 
     const auto read = connection.call ("read_clip", { { "clip_id", "clp-lead" } });
@@ -749,7 +751,7 @@ TEST_CASE ("tool arguments are checked, and the errors say how to fix them")
     CHECK (client.request ("tools/call", { { "name", "history" } }).at ("result").at ("isError") == false);
 }
 
-TEST_CASE ("undo and history tell clients apart, even with the same name")
+TEST_CASE ("undo and history tell clients apart, even with the same name: the later session is numbered")
 {
     Fixture fixture;
     auto mine = fixture.connectAs ("session-1");
@@ -760,12 +762,12 @@ TEST_CASE ("undo and history tell clients apart, even with the same name")
     const auto refused = mine.call ("undo");
     CHECK (refused.at ("isError") == true);
     CHECK (contains (refused.at ("content")[0].at ("text").get<std::string>(),
-                     "#1 \"wrote clip clp-bass (1 note)\", was made by Claude in another session, not this one."));
+                     "#1 \"wrote clip clp-bass (1 note)\", was made by Claude (session 2), not Claude."));
 
-    CHECK (mine.text ("history") == "The only entry:\n#1 Claude in another session: wrote clip clp-bass (1 note)");
+    CHECK (mine.text ("history") == "The only entry:\n#1 Claude (session 2): wrote clip clp-bass (1 note)");
     CHECK (other.text ("history") == "The only entry:\n#1 you: wrote clip clp-bass (1 note)");
 
-    CHECK (mine.text ("undo", { { "force", true } }) == "undid #1 \"wrote clip clp-bass (1 note)\" by Claude");
+    CHECK (mine.text ("undo", { { "force", true } }) == "undid #1 \"wrote clip clp-bass (1 note)\" by Claude (session 2)");
     CHECK (fixture.bus.project() == demoProject());
 }
 
@@ -959,8 +961,7 @@ TEST_CASE ("an internal error is answered as one, and the connection carries on"
     CHECK (response.at ("id") == 2);
     CHECK (response.at ("error").at ("code") == -32603);
     CHECK (response.at ("error").at ("message")
-           == "Hocket hit an internal error while handling this request (the clock broke), so it may or may not have been "
-              "carried out; check history before trying again");
+           == "Hocket hit an internal error while handling this request (the clock broke). history only reads, so nothing changed: try again");
     CHECK_FALSE (connection.closed);
     CHECK (contains (logLines.back(), "internal error: the clock broke"));
 
@@ -1238,13 +1239,13 @@ TEST_CASE ("redo checks who did the undo, and history narrows to one author")
 
     const auto refused = claude.call ("redo");
     CHECK (failed (refused));
-    CHECK (textOf (refused).starts_with ("didn't redo: the most recent undo, of #2 \"set the tempo to 110\", was done by Claude in another session"));
+    CHECK (textOf (refused).starts_with ("didn't redo: the most recent undo, of #2 \"set the tempo to 110\", was done by Claude (session 2), not Claude"));
     CHECK_FALSE (failed (claude.call ("redo", { { "force", true } })));
 
     CHECK (claude.text ("history", { { "author", "you" } }) == "The only entry of yours:\n#1 you: set the tempo to 100");
-    CHECK (claude.text ("history", { { "author", "others" } }) == "The only entry by others:\n#2 Claude in another session: set the tempo to 110");
+    CHECK (claude.text ("history", { { "author", "others" } }) == "The only entry by others:\n#2 Claude (session 2): set the tempo to 110");
     CHECK (claude.text ("history", { { "author", "Lee" } })
-           == "None of the 2 entries is by Lee. The history's authors: Claude in another session, you.");
+           == "None of the 2 entries is by Lee. The history's authors: Claude (session 2), you.");
 }
 
 TEST_CASE ("save, list_saves and revert")

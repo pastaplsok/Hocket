@@ -1,24 +1,29 @@
 #include "core/project/Rules.h"
+#include "core/Quoting.h"
 #include "core/Utf8.h"
 
 #include <algorithm>
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <cstdio>
 #include <set>
+#include <utility>
+#include <vector>
 
 namespace hocket::project
 {
 namespace
 {
+    // Values from outside, cut short when they're long (core/Quoting.h).
     std::string singleQuoted (std::string_view text)
     {
-        return "'" + std::string (text) + "'";
+        return quotedInput (text);
     }
 
     std::string doubleQuoted (std::string_view text)
     {
-        return "\"" + std::string (text) + "\"";
+        return quotedInput (text, '"');
     }
 
     // Unicode's control characters (C0, DEL and C1, where U+0085 is a line
@@ -26,6 +31,63 @@ namespace
     bool breaksOneLine (char32_t c)
     {
         return c < 0x20 || (c >= 0x7f && c <= 0x9f) || c == 0x2028 || c == 0x2029;
+    }
+
+    // Characters that show nothing where they are, or change the direction of
+    // the text around them, so a name holding one can look like another
+    // (SPEC §3.1, §4.4): Unicode's format characters (zero-width spaces and
+    // joiners, direction marks, embeddings, overrides and isolates, the byte
+    // order mark, the soft hyphen, tags and the like), and the characters
+    // that show as blank (the combining grapheme joiner, Hangul fillers).
+    // Variation selectors aren't among them: emoji need them, and they
+    // change how the character before them looks rather than hiding.
+    bool isInvisible (char32_t c)
+    {
+        return c == 0x00AD || c == 0x034F || (c >= 0x0600 && c <= 0x0605) || c == 0x061C || c == 0x06DD || c == 0x070F || c == 0x0890
+            || c == 0x0891 || c == 0x08E2 || c == 0x115F || c == 0x1160 || c == 0x180E || (c >= 0x200B && c <= 0x200F)
+            || (c >= 0x202A && c <= 0x202E) || (c >= 0x2060 && c <= 0x206F) || c == 0x3164 || c == 0xFEFF || c == 0xFFA0
+            || (c >= 0xFFF9 && c <= 0xFFFB) || c == 0x110BD || c == 0x110CD || (c >= 0x13430 && c <= 0x1343F) || (c >= 0x1BCA0 && c <= 0x1BCA3)
+            || (c >= 0x1D173 && c <= 0x1D17A) || (c >= 0xE0000 && c <= 0xE007F);
+    }
+
+    // The zero-width non-joiner and joiner, which emoji (a family, a woman
+    // technologist) and some scripts (Persian, the Indic scripts) need.
+    bool isJoiner (char32_t c)
+    {
+        return c == 0x200C || c == 0x200D;
+    }
+
+    // Unicode's spaces: one at either end of an author's name hides there.
+    bool isSpace (char32_t c)
+    {
+        return c == 0x20 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x202F || c == 0x205F || c == 0x3000;
+    }
+
+    // The first character in the text that a name can't hold, or nullopt.
+    std::optional<char32_t> firstHidden (std::string_view text, bool joinersAllowed)
+    {
+        for (std::size_t i = 0; i < text.size();)
+        {
+            const auto character = utf8::characterAt (text, i);
+
+            if (! character)
+                return {};
+
+            if (isInvisible (character->codePoint) && ! (joinersAllowed && isJoiner (character->codePoint)))
+                return character->codePoint;
+
+            i += character->length;
+        }
+
+        return {};
+    }
+
+    // "U+200B"
+    std::string codePointText (char32_t c)
+    {
+        char text[16];
+        std::snprintf (text, sizeof (text), "U+%04X", static_cast<unsigned> (c));
+        return text;
     }
 
     bool hasLineBreak (std::string_view text)
@@ -83,6 +145,106 @@ bool isOneLineText (std::string_view text, std::size_t maxBytes)
     }
 
     return true;
+}
+
+std::string oneLineText (std::string_view text, std::size_t maxBytes)
+{
+    std::string fitted;
+
+    for (std::size_t i = 0; i < text.size();)
+    {
+        const auto character = utf8::characterAt (text, i);
+
+        // A byte that isn't part of a character goes on its own.
+        if (! character)
+        {
+            ++i;
+            continue;
+        }
+
+        // Whole characters only, so the cut never splits one.
+        if (! breaksOneLine (character->codePoint))
+        {
+            if (fitted.size() + character->length > maxBytes)
+                break;
+
+            fitted += text.substr (i, character->length);
+        }
+
+        i += character->length;
+    }
+
+    return fitted;
+}
+
+bool isNameText (std::string_view text, std::size_t maxBytes)
+{
+    return isOneLineText (text, maxBytes) && ! firstHidden (text, true);
+}
+
+bool isAuthorNameText (std::string_view text, std::size_t maxBytes)
+{
+    if (! isOneLineText (text, maxBytes) || firstHidden (text, false))
+        return false;
+
+    const auto first = utf8::characterAt (text, 0);
+    auto lastStart = text.size() - 1;
+
+    while (lastStart > 0 && (static_cast<unsigned char> (text[lastStart]) & 0xC0) == 0x80)
+        --lastStart;
+
+    const auto last = utf8::characterAt (text, lastStart);
+    return first && last && ! isSpace (first->codePoint) && ! isSpace (last->codePoint);
+}
+
+std::string authorNameText (std::string_view text, std::size_t maxBytes)
+{
+    // Every character a name can hold, in whole characters.
+    std::vector<std::pair<std::string_view, bool>> kept; // each character, and whether it's a space
+
+    for (std::size_t i = 0; i < text.size();)
+    {
+        const auto character = utf8::characterAt (text, i);
+
+        if (! character)
+        {
+            ++i;
+            continue;
+        }
+
+        if (! breaksOneLine (character->codePoint) && ! isInvisible (character->codePoint))
+            kept.emplace_back (text.substr (i, character->length), isSpace (character->codePoint));
+
+        i += character->length;
+    }
+
+    // No spaces at either end, before the cut and after it.
+    std::size_t from = 0;
+
+    while (from < kept.size() && kept[from].second)
+        ++from;
+
+    std::string fitted;
+    std::size_t endOfText = 0; // fitted's length without the spaces at its end
+
+    for (auto i = from; i < kept.size() && fitted.size() + kept[i].first.size() <= maxBytes; ++i)
+    {
+        fitted += kept[i].first;
+
+        if (! kept[i].second)
+            endOfText = fitted.size();
+    }
+
+    fitted.resize (endOfText);
+    return fitted;
+}
+
+std::optional<std::string> hiddenCharacterNote (std::string_view text, bool joinersAllowed)
+{
+    if (const auto hidden = firstHidden (text, joinersAllowed))
+        return "this one has " + codePointText (*hidden) + ", which is invisible or changes the direction of the text around it";
+
+    return {};
 }
 
 //==============================================================================
@@ -172,7 +334,7 @@ std::string unusedId (const Project& project, IdKind kind, std::string_view word
 //==============================================================================
 std::optional<std::string> trackNameProblem (std::string_view name)
 {
-    if (isOneLineText (name, maxTrackNameLength))
+    if (isNameText (name, maxTrackNameLength))
         return {};
 
     std::string what;
@@ -187,11 +349,13 @@ std::optional<std::string> trackNameProblem (std::string_view name)
         what = "this one has a line break";
     else if (name.find ('\t') != std::string_view::npos)
         what = "this one has a tab";
+    else if (const auto hidden = hiddenCharacterNote (name, true))
+        what = *hidden;
     else
         what = "this one has a control character";
 
-    return "a track's name is one line of text, 1 to " + std::to_string (maxTrackNameLength)
-         + " bytes with no control characters, e.g. \"Bass\"; " + what;
+    return "a track's name is one line of text, 1 to " + std::to_string (maxTrackNameLength) + " bytes, with no control characters and "
+         + std::string (nameCharactersRule) + ", e.g. \"Bass\"; " + what;
 }
 
 std::optional<std::string> tempoProblem (double bpm)

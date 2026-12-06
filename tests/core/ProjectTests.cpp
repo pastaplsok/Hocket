@@ -406,8 +406,8 @@ TEST_CASE ("errors in project.json point at the value, say what's wrong, and sho
       "id": "trk-bass")", R"(track 'trk-bass': missing "pan"; add e.g. "pan": "C")" },
         { R"("volume": "0dB",)", R"("volume": "0dB", "loudness": "0dB",)", R"("loudness")", R"(track 'trk-bass': unknown key "loudness"; the keys are "id", "name", "type", "volume", "pan", "mute", "solo", "devices", "clips")" },
         { R"("Bass \"low\" — main")", "42", "42", R"(track 'trk-bass': "name" should be a string, e.g. "Bass")" },
-        { R"("Bass \"low\" — main")", R"("")", R"("")", R"(track 'trk-bass': "name": a track's name is one line of text, 1 to 100 bytes )"
-                                                         R"(with no control characters, e.g. "Bass"; this one is empty)" },
+        { R"("Bass \"low\" — main")", R"("")", R"("")", R"(track 'trk-bass': "name": a track's name is one line of text, 1 to 100 bytes, )"
+                                                         R"(with no control characters and none that's invisible or changes the text's direction, like a zero-width space, e.g. "Bass"; this one is empty)" },
         { R"("Bass \"low\" — main")", R"("Bass\nline")", R"("Bass\nline")", "this one has a line break" },
         { R"("Bass \"low\" — main")", R"("Bass\tline")", R"("Bass\tline")", "this one has a tab" },
         { R"("Bass \"low\" — main")", R"("Bass\u0007")", R"("Bass\u0007")", "this one has a control character" },

@@ -1,7 +1,9 @@
 add_executable(hocket_api_tests
+    BugSweepTests.cpp
     HandlerTests.cpp
     ProtocolTests.cpp
     ServerTests.cpp
+    SweepReviewTests.cpp
     TextChangesTests.cpp
     TokenFileTests.cpp)
 

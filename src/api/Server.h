@@ -6,7 +6,11 @@
 // a Handler, and the reply is sent from there.
 
 #include "api/Handler.h"
+#include "api/Protocol.h"
 
+#include <atomic>
+#include <chrono>
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <string>
@@ -27,6 +31,8 @@ namespace hocket::api
         int firstPort = 46253; // tried first, then the ones after it
         int portsToTry = 10;
         std::function<void (const std::string&)> log; // optional; called on the message thread
+        std::chrono::milliseconds helloTimeout = api::helloTimeout;
+        int maxConnectionsBeforeHello = api::maxConnectionsBeforeHello;
     };
 
     class Server
@@ -46,10 +52,20 @@ namespace hocket::api
         // The port it's listening on; 0 until start() succeeds.
         int port() const { return listeningPort; }
 
+        // Closes each connection that has sent nothing in helloTimeout since it
+        // opened (SPEC §6.3). Call it regularly, on the message thread.
+        void closeSilentConnections();
+
+        // The most bytes of any one message passed on to the message thread
+        // so far: for tests of what a connection that hasn't said hello can
+        // make Hocket copy (SPEC §6.3).
+        std::size_t largestPassedOn() const;
+
     private:
         struct Connections;
 
         std::shared_ptr<Connections> connections;
+        std::shared_ptr<std::atomic<std::size_t>> largest = std::make_shared<std::atomic<std::size_t>> (0); // largestPassedOn's
         PostToMessageThread post;
         ServerOptions options;
         std::unique_ptr<ix::WebSocketServer> server;

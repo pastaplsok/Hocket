@@ -3,6 +3,7 @@
 #include "core/Paths.h"
 #include "storage/Formats.h"
 #include "core/project/Rules.h"
+#include "core/project/StrictJson.h"
 #include "platform/Platform.h"
 
 #include <nlohmann/json.hpp>
@@ -141,7 +142,7 @@ namespace
 
     std::optional<SaveJson> parseSaveJson (std::string_view text)
     {
-        const auto json = nlohmann::json::parse (text.begin(), text.end(), nullptr, false);
+        const auto json = project::readJson (text).value.value_or (nlohmann::json (nlohmann::json::value_t::discarded));
 
         if (json.is_discarded() || ! json.is_object() || ! json.contains ("time") || ! json.at ("time").is_string())
             return {};
@@ -191,7 +192,7 @@ namespace
     std::vector<std::string> clipFilesNamedIn (std::string_view projectJson)
     {
         std::vector<std::string> files;
-        const auto json = nlohmann::json::parse (projectJson.begin(), projectJson.end(), nullptr, false);
+        const auto json = project::readJson (projectJson).value.value_or (nlohmann::json (nlohmann::json::value_t::discarded));
 
         if (json.is_discarded() || ! json.is_object() || ! json.contains ("tracks") || ! json.at ("tracks").is_array())
             return files;
@@ -484,7 +485,7 @@ namespace
     // wouldn't.
     std::optional<Marker> parseMarker (std::string_view text)
     {
-        const auto json = nlohmann::json::parse (text.begin(), text.end(), nullptr, false);
+        const auto json = project::readJson (text).value.value_or (nlohmann::json (nlohmann::json::value_t::discarded));
 
         const auto stringAt = [] (const nlohmann::json& object, const char* key) -> std::optional<std::string>
         {
@@ -1158,7 +1159,7 @@ commands::SaveResult ProjectFolder::save (const project::Project& project, const
     // files on disk are the session's then, so they're the version's.
     const auto projectChanged = ! pending.empty();
     const auto now = std::chrono::floor<std::chrono::seconds> (clock());
-    auto info = commands::SaveInfo { now, commands::displayName (author), request.name };
+    auto info = commands::SaveInfo { now, commands::nameForSaves (author), request.name };
 
     if (! projectChanged && ! request.name.empty())
     {
@@ -1319,7 +1320,7 @@ commands::SaveResult ProjectFolder::save (const project::Project& project, const
     // (finishInterruptedSave). It's written beside its place and then put
     // there, so it's whole or not there at all.
     {
-        Marker saving { commands::displayName (author), now, result.kept ? result.kept->folder : std::string() };
+        Marker saving { commands::nameForSaves (author), now, result.kept ? result.kept->folder : std::string() };
 
         for (const auto& file : pending)
             saving.files.push_back ({ file.file, file.stamp, file.written });
@@ -1502,12 +1503,10 @@ commands::SaveResult ProjectFolder::save (const project::Project& project, const
         if (outcome == StepOutcome::crash)
             return failed (std::string (stoppedByHook));
 
-        std::error_code error;
-
         if (outcome == StepOutcome::fail)
             markerLeft = std::string (failedByHook);
-        else if (std::filesystem::remove (markerPath, error); error)
-            markerLeft = withoutStop (error.message());
+        else if (const auto problem = platform::removeFile (markerPath); ! problem.empty())
+            markerLeft = withoutStop (problem);
 
         if (markerLeft.empty())
             ownMarker.reset();
@@ -1883,13 +1882,11 @@ FinishedSave finishInterruptedSave (const std::filesystem::path& folder, const P
             if (outcome == Outcome::crash)
                 return stopped();
 
-            std::error_code error;
-
             if (outcome == Outcome::fail)
                 return failedAt ("removing its record, " + std::string (savingMarkerFile) + ", once everything was in place", std::string (failedByHook));
 
-            if (std::filesystem::remove (markerPath, error); error)
-                return failedAt ("removing its record, " + std::string (savingMarkerFile) + ", once everything was in place", error.message());
+            if (const auto problem = platform::removeFile (markerPath); ! problem.empty())
+                return failedAt ("removing its record, " + std::string (savingMarkerFile) + ", once everything was in place", problem);
         }
 
         std::vector<std::string> said;

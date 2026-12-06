@@ -76,3 +76,135 @@ function Get-StopResults ([string] $PlayLog, [string] $HowItEnded, [int] $ExitCo
         New-Result 'Peak output level' 'NOTE' $Matches[1]
     }
 }
+<#
+.SYNOPSIS
+Whether a test run passed, and how many tests it ran, from CTest's or doctest's
+output in $Log and the exit code. No tests run is a failure, whatever the exit
+code: CTest exits with 0 when it finds none.
+#>
+function Get-TestRunResult ([string] $Check, [string] $Log, [int] $ExitCode) {
+    $text = if (Test-Path $Log) { [IO.File]::ReadAllText($Log) } else { '' }
+
+    # CTest: "100% tests passed, 0 tests failed out of 22"; doctest: "[doctest] test cases:  170 |  170 passed | 0 failed | 0 skipped"
+    $ctest = [regex]::Matches($text, '(?m)^\d+% tests passed, \d+ tests failed out of (\d+)')
+    $doctest = [regex]::Matches($text, '(?m)test cases:\s*(\d+)\s*\|[^\r\n]*')
+    $found = if ($ctest.Count -gt 0) { $ctest[$ctest.Count - 1] } elseif ($doctest.Count -gt 0) { $doctest[$doctest.Count - 1] } else { $null }
+    $count = if ($found) { [int] $found.Groups[1].Value } else { 0 }
+
+    if ($count -eq 0) {
+        New-Check $Check $false "no tests ran; see $Log"
+        return
+    }
+
+    $summary = ($found.Value -replace '\s+', ' ').Trim()
+    New-Check $Check ($ExitCode -eq 0) "$count tests ran; $summary; see $Log"
+}
+
+<#
+.SYNOPSIS
+Whether --play loaded $Kit before playing, from its log: a "Loaded kit" line
+naming it, and nothing saying it couldn't be loaded or loading it found a problem.
+#>
+function Get-KitLoadResult ([string] $PlayLog, [string] $Kit) {
+    $check = '--play loads the bundled kit before playing'
+    $quoted = [regex]::Escape("'$Kit'")
+    $lines = @(if (Test-Path $PlayLog) { Select-String -Path $PlayLog -CaseSensitive -Pattern "^(Loading kits? |Loaded kits? |Couldn't load kit |Note: kit )" | ForEach-Object { $_.Line } })
+    $loaded = @($lines | Where-Object { $_ -cmatch "^Loaded kits? .*$quoted" })
+    $problems = @($lines | Where-Object { $_ -cmatch "^(Couldn't load kit $quoted|Note: kit $quoted)" })
+
+    if ($loaded.Count -eq 1 -and $problems.Count -eq 0) {
+        New-Check $check $true $loaded[0]
+    }
+    else {
+        New-Check $check $false $(if ($lines.Count -gt 0) { $lines -join '; ' } else { "nothing in $PlayLog says kit '$Kit' loaded" })
+    }
+}
+
+<#
+.SYNOPSIS
+Whether two clip texts are the same: exactly, case and all. A text that's
+missing ($null, as from a read that failed) is never the same as anything.
+#>
+function Test-SameText ($Expected, $Actual) {
+    $null -ne $Expected -and $null -ne $Actual -and ([string] $Expected) -ceq ([string] $Actual)
+}
+
+<#
+.SYNOPSIS
+Whether the recovery copy was removed: $Written is the copy that was there (or
+$null), and $GoneAfter how many seconds it took to go (or $null). With none
+written, there was nothing to remove, so it proves nothing.
+#>
+function Get-RecoveryCopyRemovedResult ([string] $Check, $Written, $GoneAfter) {
+    if ($null -eq $Written) {
+        New-Check $Check $false 'no recovery copy was written, so there was none to remove'
+        return
+    }
+
+    New-Check $Check ($null -ne $GoneAfter) $(if ($null -ne $GoneAfter) { "within $GoneAfter s" } else { 'still there after 3 s' })
+}
+
+<#
+.SYNOPSIS
+Whether --play ended leaving no recovery copy: $Written is a copy it wrote
+earlier in the run (or $null), $Left the copies left. With none ever written,
+none left proves nothing.
+#>
+function Get-NoRecoveryCopyLeftResult ([string] $Check, $Written, [object[]] $Left) {
+    if ($null -eq $Written) {
+        New-Check $Check $false 'no recovery copy was written in this run, so none left proves nothing'
+        return
+    }
+
+    New-Check $Check (@($Left).Count -eq 0) $(if (@($Left).Count -gt 0) { [string] $Left[0] } else { '' })
+}
+
+<#
+.SYNOPSIS
+read_clip's text, exactly as stored, through Run-Acceptance.ps1's Invoke-Tool.
+It throws if read_clip fails, so a failed read can never pass for a text in a
+comparison.
+#>
+function Read-Clip ([string] $Clip) {
+    $read = Invoke-Tool 'read_clip' @{ clip_id = $Clip }
+    if ($read.IsError -or $read.Blocks.Count -lt 2) { throw "read_clip $Clip failed: $($read.Text)" }
+    return $read.Blocks[1]
+}
+
+<#
+.SYNOPSIS
+Check-CtrlCWhileLoading.ps1's verdict: PASS, INCONCLUSIVE or FAIL, and why,
+from the Ctrl+C sender's exit code and errors, whether --play stopped within
+30 s of it, --play's log, its exit code and whether its token file was left.
+#>
+function Get-CtrlCWhileLoadingResult ([int] $SenderExitCode, [string] $SenderErrors, [bool] $StoppedInTime, [string] $Log, [int] $ExitCode, [bool] $TokenFileLeft) {
+    $stoppedLoading = $Log -match 'stopped before playing, while the kits were loading'
+    $loaded = $Log -cmatch "(?m)^Loaded kits? "
+
+    if ($SenderExitCode -ne 0) {
+        return [pscustomobject] @{ Result = 'FAIL'; Detail = "the Ctrl+C sender failed (exit code $SenderExitCode; 4 means --play never said it was loading a kit, 5 that it ended first). Its errors: $SenderErrors" }
+    }
+
+    if (-not $StoppedInTime) {
+        return [pscustomobject] @{ Result = 'FAIL'; Detail = "--play didn't stop within 30 s of the Ctrl+C" }
+    }
+
+    $clean = ($ExitCode -eq 0) -and -not $TokenFileLeft
+
+    if ($stoppedLoading -and $clean) {
+        return [pscustomobject] @{ Result = 'PASS'; Detail = 'stopped while the kit was loading; exit code 0; no token file left' }
+    }
+
+    if ($loaded -and $clean) {
+        return [pscustomobject] @{ Result = 'INCONCLUSIVE'; Detail = 'the kit had loaded before the Ctrl+C landed, so this run proves nothing (it did stop cleanly); try -SampleRate 96000' }
+    }
+
+    # A kit that couldn't be loaded leaves nothing loading for the Ctrl+C to land in (PR #4's review, finding 10).
+    $couldNot = [regex]::Match($Log, "(?m)^Couldn't load kit [^\r\n]*")
+
+    if ($couldNot.Success) {
+        return [pscustomobject] @{ Result = 'FAIL'; Detail = "--play couldn't load the kit, so there was no loading for the Ctrl+C to land in: $($couldNot.Value) Fix the kit, then run this again (exit code $ExitCode; token file left: $TokenFileLeft)" }
+    }
+
+    return [pscustomobject] @{ Result = 'FAIL'; Detail = "exit code $ExitCode; token file left: $TokenFileLeft" }
+}

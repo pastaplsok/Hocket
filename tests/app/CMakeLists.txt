@@ -56,6 +56,15 @@ set_tests_properties(hocket_headless_master_volume_needs_a_unit PROPERTIES
     TIMEOUT 30
     PASS_REGULAR_EXPRESSION "--master-volume: '-12' isn't a valid volume: it has no unit; volume is written in dB")
 
+# The person's name follows an author's rules (SPEC §3.1, bug sweep area 4):
+# "you" and "others" are history's words, so --play refuses them first.
+add_test(NAME hocket_headless_user_name_rules
+    COMMAND hocket_headless --play "${unicode_folder}/nope" --user You)
+set_tests_properties(hocket_headless_user_name_rules PROPERTIES
+    FIXTURES_REQUIRED unicode_project
+    TIMEOUT 30
+    PASS_REGULAR_EXPRESSION "--user: history calls the reader \"you\" and everyone else \"others\"")
+
 # --recover and --discard-recovery (SPEC §4.5) are refused together, before
 # anything else: before looking for a recovery copy, or opening a device.
 add_test(NAME hocket_headless_recover_or_discard

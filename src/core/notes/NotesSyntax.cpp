@@ -1,4 +1,5 @@
 #include "core/notes/NotesSyntax.h"
+#include "core/Quoting.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -46,9 +47,10 @@ namespace
         return ! text.empty() && std::ranges::all_of (text, [] (char c) { return c >= '0' && c <= '9'; });
     }
 
+    // A value from outside, cut short when it's long (core/Quoting.h).
     std::string quoted (std::string_view text)
     {
-        return "'" + std::string (text) + "'";
+        return quotedInput (text);
     }
 
     bool isPowerOfTwo (Ticks n)

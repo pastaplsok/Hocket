@@ -42,10 +42,10 @@ By default Claude Code asks before each call of a tool it hasn't been allowed. T
 2. Start Claude Code, and ask: "read the bass clip and make bar 2 busier".
 
 Worth knowing:
-- **Who did what.** Hocket's history tags each change with its author. Claude Code appears as "Claude", labelled with the name of the folder the session started in: "Claude (my-song)". Each session is its own author, so two sessions never take back each other's changes by accident.
+- **Who did what.** Hocket's history tags each change with its author. Claude Code appears as "Claude", labelled with the name of the folder the session started in: "Claude (my-song)". Each session is its own author, so two sessions never take back each other's changes by accident. Two sessions in the same folder show apart: the second is "Claude (my-song, session 2)", and the overview tells Claude which it is. A name or label is one line, with nothing invisible in it and no space at either end; hocket-mcp takes out what it can't hold.
 - **Undo and redo.** Claude's `undo` only takes back Claude's own changes. If the newest change is yours, it refuses and says so, unless you ask it to force. Its `redo` likewise won't put back a change you undid.
 - **Saving.** `S` in `--play`'s console saves, and so does Claude's `save` tool when you ask it to. Every save keeps the version it replaces, and `list_saves` and `revert` bring one back. A crash leaves a recovery copy (SPEC §4.5).
-- **Start and stop Hocket whenever you like.** hocket-mcp finds it again on the next call, as the same author. After a restart, the first result tells Claude that the history has started over and the project may have changed. Changes not saved before Hocket stops are gone, apart from the recovery copy a crash leaves.
+- **Start and stop Hocket whenever you like.** hocket-mcp finds it again on the next call, as the same author. After a restart, the first result tells Claude that the history has started over and the project may have changed; if Claude's first call after it would change something, it's refused once, so Claude reads the project again before sending it. Changes not saved before Hocket stops are gone, apart from the recovery copy a crash leaves.
 
 ## Options
 
@@ -65,7 +65,7 @@ To update, install again (step 1), then restart hocket-mcp: start a new Claude C
 
 ## When something's wrong
 
-- **"Hocket isn't running"**: start `hocket-headless --play`. The token file, `%LOCALAPPDATA%\Hocket\api.json`, exists only while it runs.
+- **"Hocket isn't running"**: start `hocket-headless --play`. The token file, `%LOCALAPPDATA%\Hocket\api.json`, is written when it starts and removed when it stops; one a crash leaves behind names a Hocket that isn't running, so hocket-mcp says the same, and the next `--play` replaces it.
 - **hocket is missing from `/mcp`, or fails to connect**: check `claude mcp list`, and the path in the registration.
 - **Logs**: Hocket prints an `API:` line for each connection and change. hocket-mcp writes a line to stderr for each connection and failure, which Claude Code keeps in its MCP logs. With Claude Code 2.1 they're in `%LOCALAPPDATA%\claude-cli-nodejs\Cache\<folder>\mcp-logs-hocket\`, where `<folder>` is the session's folder with `:` and `\` turned into `-`, e.g. `D--Music-my-song`.
 

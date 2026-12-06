@@ -1,8 +1,12 @@
 #include "mcp/Bridge.h"
+#include "core/Quoting.h"
 
 #include "api/TokenFile.h"
 #include "api/Tools.h"
 #include "core/Paths.h"
+#include "core/commands/Commands.h"
+#include "core/project/Rules.h"
+#include "core/project/StrictJson.h"
 
 #include <algorithm>
 #include <array>
@@ -19,6 +23,7 @@ namespace
     constexpr int invalidRequest = -32600;
     constexpr int methodNotFound = -32601;
     constexpr int invalidParams = -32602;
+    constexpr int internalErrorCode = -32603;
 
     constexpr std::size_t maxNameLength = 64; // hello's limit for names and labels
 
@@ -59,6 +64,19 @@ namespace
         return api::durationText (std::chrono::ceil<std::chrono::seconds> (duration));
     }
 
+    // Values are read by reference, never copied: nlohmann copies by recursion.
+    const Json& emptyObject()
+    {
+        static const Json empty = Json::object();
+        return empty;
+    }
+
+    // "16 MiB (16777216 bytes)"
+    std::string capText()
+    {
+        return std::to_string (api::maxMessageBytes / (1024 * 1024)) + " MiB (" + std::to_string (api::maxMessageBytes) + " bytes)";
+    }
+
     std::string errorMessage (const Json& response)
     {
         const auto& error = response.at ("error");
@@ -77,16 +95,66 @@ Bridge::Bridge (BridgeOptions bridgeOptions)
 
 std::string Bridge::handleMessage (std::string_view message)
 {
-    Json request;
-
+    // Anything thrown is answered, and the bridge goes on: if it ended, the
+    // client would lose Hocket's tools, and a new bridge is a new author.
     try
     {
-        request = Json::parse (message);
+        return handleRequest (message);
     }
-    catch (const Json::parse_error& error)
+    catch (const std::exception& error)
     {
-        return errorReply (nullptr, parseError, std::string ("the message isn't valid JSON: ") + error.what());
+        return internalError (message, error.what());
     }
+    catch (...)
+    {
+        return internalError (message, "an exception that isn't a std::exception");
+    }
+}
+
+std::string Bridge::handleOversized (std::string_view start)
+{
+    log ("refused a message over " + capText());
+    return errorReply (api::requestIdIn (start), invalidRequest,
+                       "the message is longer than the " + capText() + " hocket-mcp takes in one, so it wasn't read or sent to Hocket");
+}
+
+std::string Bridge::internalError (std::string_view message, const std::string& what)
+{
+    try
+    {
+        log ("internal error: " + what);
+        return errorReply (api::requestIdIn (message), internalErrorCode,
+                           "hocket-mcp hit an internal error while handling this message (" + what + "), and carries on. If it was a tool "
+                           "call, it may or may not have reached Hocket, so check before trying again");
+    }
+    catch (...)
+    {
+        return R"({"jsonrpc": "2.0", "id": null, "error": {"code": -32603, "message": "hocket-mcp hit an internal error"}})";
+    }
+}
+
+std::string Bridge::handleRequest (std::string_view message)
+{
+    if (message.size() > api::maxMessageBytes)
+        return errorReply (api::requestIdIn (message), invalidRequest,
+                           "the message is " + std::to_string (message.size()) + " bytes, but hocket-mcp takes at most " + capText()
+                               + " in one, so nothing was sent to Hocket");
+
+    // With Hocket's limits (SPEC §4.1, §6.3), so nothing read can be too deep
+    // to copy, nor so many values that reading takes long.
+    auto read = project::readJson (message, api::maxMessageValues);
+
+    if (! read.value)
+    {
+        const auto code = read.problem == project::JsonRead::Problem::syntax           ? parseError
+                        : read.problem == project::JsonRead::Problem::numberOutOfRange ? invalidParams
+                                                                                         : invalidRequest;
+        const auto where = read.problem == project::JsonRead::Problem::syntax ? std::string() : " (at byte " + std::to_string (read.offset) + ")";
+        return errorReply (api::requestIdIn (message), code,
+                           "the message " + read.detail + where + (read.problem == project::JsonRead::Problem::syntax ? "" : ", so nothing was sent to Hocket"));
+    }
+
+    const Json& request = *read.value;
 
     if (request.is_array())
         return errorReply (nullptr, invalidRequest, "batches aren't supported; send one request per message");
@@ -108,7 +176,7 @@ std::string Bridge::handleMessage (std::string_view message)
         return errorReply (id, invalidRequest, "a request's \"method\" must be a string");
 
     const auto method = request.at ("method").get<std::string>();
-    const auto params = request.contains ("params") ? request.at ("params") : Json::object();
+    const Json& params = request.contains ("params") ? request.at ("params") : emptyObject();
 
     if (method == "initialize")
         return resultReply (id, initialize (params));
@@ -122,7 +190,7 @@ std::string Bridge::handleMessage (std::string_view message)
     if (method == "tools/call")
         return callTool (id, params);
 
-    return errorReply (id, methodNotFound, "hocket-mcp has no method " + singleQuoted (method) + "; it serves initialize, ping, tools/list and tools/call");
+    return errorReply (id, methodNotFound, "hocket-mcp has no method " + quotedInput (method) + "; it serves initialize, ping, tools/list and tools/call");
 }
 
 Json Bridge::initialize (const Json& params)
@@ -150,7 +218,7 @@ Json Bridge::initialize (const Json& params)
     const auto known = std::ranges::find (protocolVersions, requested) != protocolVersions.end();
     const auto version = known ? requested : std::string (protocolVersions.front());
 
-    log ("client " + singleQuoted (clientName) + " " + clientVersion + ", MCP " + requested
+    log ("client " + quotedInput (clientName) + " " + excerpt (clientVersion) + ", MCP " + excerpt (requested)
          + (known ? "" : " (unknown; offered " + version + ")"));
 
     return {
@@ -178,11 +246,24 @@ std::string Bridge::callTool (const Json& id, const Json& params)
         for (const auto& tool : tools)
             names += (names.empty() ? "" : ", ") + tool.at ("name").get<std::string>();
 
-        return errorReply (id, invalidParams, "there's no tool " + singleQuoted (name) + "; the tools are " + names);
+        return errorReply (id, invalidParams, "there's no tool " + quotedInput (name) + "; the tools are " + names);
     }
 
     if (const auto error = connect(); ! error.empty())
         return resultReply (id, toolError (error));
+
+    // After a restart, a change may rest on a project the model no longer
+    // has, so the first one is refused, saying why (SPEC §6.3); a read goes
+    // through, with the note.
+    if (restarted && ! api::isReadOnlyCall (name, params.contains ("arguments") ? params.at ("arguments") : emptyObject()))
+    {
+        restarted = false;
+        log ("refused " + name + ", the first change after Hocket restarted");
+        return resultReply (id, toolError ("Hocket has restarted since your last call, so the history has started over and the project may have "
+                                           "changed (edits made before the restart may be gone). Nothing was changed: this call wasn't sent, "
+                                           "since it may rest on what you saw before. Read get_project_overview, then send it again if it "
+                                           "still makes sense."));
+    }
 
     Json call { { "name", name } };
 
@@ -190,8 +271,9 @@ std::string Bridge::callTool (const Json& id, const Json& params)
         call["arguments"] = params.at ("arguments");
 
     const auto response = api.request ("tools/call", call, options.replyTimeout);
-    const auto changes = api::isReadOnlyTool (name) ? std::string()
-                                                    : " It may or may not have carried out the call, so check with history before trying again.";
+    // What to look at depends on the tool (SPEC §6.3).
+    const auto check = api::howToCheck (name);
+    const auto changes = check.empty() ? std::string() : " It may or may not have carried out the call, so " + check + ".";
 
     if (response.status == api::Client::Status::closed)
     {
@@ -201,6 +283,8 @@ std::string Bridge::callTool (const Json& id, const Json& params)
 
     if (response.status == api::Client::Status::timedOut)
     {
+        // Its answer may yet come, and the next result says what it said.
+        unanswered[response.id] = name;
         log (name + " got no answer within " + seconds (options.replyTimeout));
         return resultReply (id, toolError ("Hocket didn't answer within " + seconds (options.replyTimeout) + "." + changes));
     }
@@ -213,6 +297,11 @@ std::string Bridge::callTool (const Json& id, const Json& params)
     }
 
     auto result = response.message.contains ("result") ? response.message.at ("result") : Json::object();
+
+    // What answers to earlier calls that came too late said (SPEC §6.3).
+    if (result.is_object() && result.contains ("content") && result.at ("content").is_array())
+        for (auto& note : lateNotes())
+            result["content"].push_back ({ { "type", "text" }, { "text", std::move (note) } });
 
     // Tell the model, once, that what it knew about the project may be out of date.
     if (restarted && result.is_object() && result.contains ("content") && result.at ("content").is_array())
@@ -227,6 +316,58 @@ std::string Bridge::callTool (const Json& id, const Json& params)
     return resultReply (id, std::move (result));
 }
 
+std::vector<std::string> Bridge::lateNotes()
+{
+    std::vector<std::string> notes;
+
+    for (const auto& late : api.takeLateResponses())
+    {
+        const auto id = late.at ("id").get<std::int64_t>();
+        const auto call = unanswered.find (id);
+
+        if (call == unanswered.end())
+            continue;
+
+        const auto tool = call->second;
+        unanswered.erase (call);
+
+        // A change, carried out or not, is worth saying; what a read said is stale now.
+        const auto changes = ! api::isReadOnlyTool (tool);
+        const auto earlier = "Note: your earlier " + tool + " call, which Hocket didn't answer in time, was ";
+
+        if (late.contains ("error"))
+        {
+            if (changes)
+                notes.push_back (earlier + "answered after all, with an error: " + errorMessage (late));
+
+            continue;
+        }
+
+        const auto& result = late.at ("result");
+
+        if (! result.is_object() || ! result.contains ("content") || ! result.at ("content").is_array())
+            continue;
+
+        const auto& content = result.at ("content");
+        const auto isError = result.contains ("isError") && result.at ("isError") == true;
+
+        for (std::size_t i = 0; i < content.size(); ++i)
+        {
+            if (! content[i].is_object() || ! content[i].contains ("text") || ! content[i].at ("text").is_string())
+                continue;
+
+            const auto text = content[i].at ("text").get<std::string>();
+
+            if (i == 0 && changes)
+                notes.push_back (earlier + (isError ? "answered after all, with an error: " : "carried out after all: ") + text.substr (0, text.find ('\n')));
+            else if (text.starts_with ("Note: ")) // what Hocket had to tell the client, an interrupted transaction say
+                notes.push_back (text);
+        }
+    }
+
+    return notes;
+}
+
 std::string Bridge::connect()
 {
     // Read on every call: a restarted DAW has a new port and token, and the
@@ -237,6 +378,7 @@ std::string Bridge::connect()
         return {};
 
     api.close();
+    unanswered.clear(); // their answers would come on the connection just closed
 
     if (! info)
     {
@@ -307,30 +449,14 @@ std::string authorName (std::string_view clientName)
     if (clientName == "claude-code")
         return "Claude";
 
+    // History's words for the reader and everyone else are no client's name (SPEC §3.1).
     const auto fitted = fitName (clientName);
-    return fitted.empty() ? "MCP client" : fitted;
+    return fitted.empty() || commands::isReservedName (fitted) ? "MCP client" : fitted;
 }
 
 std::string fitName (std::string_view text)
 {
-    std::string fitted;
-
-    for (const auto c : text)
-        if (static_cast<unsigned char> (c) >= 0x20 && c != 0x7f)
-            fitted += c;
-
-    if (fitted.size() > maxNameLength)
-    {
-        // Back up to the start of the character that would be cut.
-        auto end = maxNameLength;
-
-        while (end > 0 && (static_cast<unsigned char> (fitted[end]) & 0xc0) == 0x80)
-            --end;
-
-        fitted.resize (end);
-    }
-
-    return fitted;
+    return project::authorNameText (text, maxNameLength);
 }
 
 std::string workingFolderName()
@@ -338,5 +464,29 @@ std::string workingFolderName()
     std::error_code error;
     const auto folder = std::filesystem::current_path (error);
     return error ? std::string() : fitName (utf8FromPath (folder.filename()));
+}
+
+LineRead readMessageLine (std::istream& in, std::string& line, std::size_t maxBytes)
+{
+    line.clear();
+    auto* buffer = in.rdbuf();
+    bool any = false;
+    bool tooLong = false;
+
+    for (auto c = buffer->sbumpc(); c != std::char_traits<char>::eof(); c = buffer->sbumpc())
+    {
+        any = true;
+
+        if (c == '\n')
+            return tooLong ? LineRead::tooLong : LineRead::line;
+
+        if (line.size() < maxBytes)
+            line += static_cast<char> (c);
+        else
+            tooLong = true;
+    }
+
+    in.setstate (std::ios::eofbit);
+    return ! any ? LineRead::end : tooLong ? LineRead::tooLong : LineRead::line;
 }
 }

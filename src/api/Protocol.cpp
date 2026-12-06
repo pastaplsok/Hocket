@@ -1,5 +1,6 @@
 #include "api/Protocol.h"
 #include "api/Tools.h"
+#include "core/project/StrictJson.h"
 #include "platform/Platform.h"
 
 #include <array>
@@ -50,5 +51,14 @@ std::string makeSessionId()
     }
 
     return id;
+}
+
+nlohmann::json requestIdIn (std::string_view message)
+{
+    if (const auto text = project::memberText (message, "id"); text && text->size() <= 256)
+        if (auto read = project::readJson (*text); read.value && (read.value->is_string() || read.value->is_number_integer()))
+            return std::move (*read.value);
+
+    return nullptr;
 }
 }

@@ -38,8 +38,8 @@ namespace hocket::stress
     // The text of rewrite `index` (from 0) of `count`, made from the clip's own:
     // a comment line at the top says which one it is, so each differs from the
     // one before. With vary, odd ones also have every note an octave up (or
-    // down, where up won't fit).
-    std::string rewriteText (const notes::Clip& original, int index, int count, bool vary);
+    // down, where up won't fit). Written in the song's time signature.
+    std::string rewriteText (const notes::Clip& original, int index, int count, bool vary, notes::Meter meter = {});
 
     struct Report
     {

@@ -1,4 +1,5 @@
 #include "core/units/Units.h"
+#include "core/Quoting.h"
 
 #include <algorithm>
 #include <cctype>
@@ -11,9 +12,10 @@ namespace hocket::units
 {
 namespace
 {
+    // A value from outside, cut short when it's long (core/Quoting.h).
     std::string quoted (std::string_view text)
     {
-        return "'" + std::string (text) + "'";
+        return quotedInput (text);
     }
 
     bool isDigit (char c)

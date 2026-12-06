@@ -300,6 +300,23 @@ TEST_CASE ("a save.json from before it listed its files is taken at its word")
     CHECK (result.kept->info == SaveInfo { firstSaved, "Lee", "" });
 }
 
+TEST_CASE ("area 4 #2: a save.json nested deeper than Hocket reads is no save.json")
+{
+    // Bug sweep area 4: Hocket's own files in .hocket are read with the same
+    // limits as everything else, so one nested too deep doesn't read at all.
+    SavedProject saved;
+    writeFile (saved.file (".hocket/save.json"),
+               "{\n  \"format\": \"hocket-save\",\n  \"time\": \"2026-11-20T09:15:00Z\",\n  \"author\": \"Lee\",\n  \"name\": \"\",\n"
+               "  \"changedOutside\": false,\n  \"discardedRecovery\": false,\n  \"extra\": "
+                   + std::string (100, '[') + std::string (100, ']') + "\n}\n");
+    saved.open();
+    REQUIRE (saved.bus->execute (SetTempo { 100 }, claude).ok);
+
+    const auto result = saved.bus->save ({}, claude);
+    REQUIRE (result.kept);
+    CHECK (result.kept->info.author != "Lee");
+}
+
 TEST_CASE ("kept saves' folder names are valid on Windows whatever the author or the save's name holds")
 {
     const TemporaryFolder temporary (unicodeName);
@@ -525,4 +542,25 @@ TEST_CASE ("loading and --watch ignore .hocket/ and unused/")
     auto project = saved.bus->project();
     project.notesFiles["clips/bass.notes"] = *notes::parse ("@length 4bars\n").clip;
     CHECK (project::write (loaded (saved.folder)) == project::write (project));
+}
+
+TEST_CASE ("review #4: a kept save names its author without a session number, which means nothing once Hocket restarts")
+{
+    // PR #4's review (2026-12-05): sessions are numbered afresh each time
+    // Hocket runs, so a save kept as "Claude (my-song, session 2)" would name
+    // whichever session came second in some later run.
+    SavedProject saved;
+    const Author second { "Claude", "session-2", "my-song", 2 };
+
+    REQUIRE (saved.bus->execute (SetTempo { 100 }, second).ok);
+    REQUIRE (saved.bus->save ({}, second).ok);
+    CHECK (contains (readTextFile (saved.file (".hocket/save.json")).value_or (""), "\"author\": \"Claude (my-song)\""));
+
+    saved.now += std::chrono::hours (1);
+    REQUIRE (saved.bus->execute (SetTempo { 110 }, lee).ok);
+    const auto next = saved.bus->save ({}, lee);
+
+    REQUIRE (next.kept);
+    CHECK (next.kept->info.author == "Claude (my-song)");
+    CHECK (next.kept->folder == ".hocket/saves/2 " + folderTime (next.kept->info.time) + " Claude (my-song)");
 }

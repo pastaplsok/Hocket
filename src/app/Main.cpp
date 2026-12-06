@@ -13,7 +13,9 @@
 #include "core/Paths.h"
 #include "core/commands/CommandBus.h"
 #include "core/kits/KitCatalog.h"
+#include "core/kits/KitLoads.h"
 #include "core/project/Project.h"
+#include "core/project/Rules.h"
 #include "core/units/Units.h"
 #include "engine/EditSync.h"
 #include "engine/MasterOutput.h"
@@ -143,61 +145,6 @@ namespace
                         std::cerr << "Note: track " << track.id << " is silent: " << found.problem << ".\n";
     }
 
-    // The installed kits the project's drum samplers play, for --play to say
-    // it's loading them: "kit 'electronic'", "kits 'electronic' and
-    // 'user/dusty-909'"; empty if there are none.
-    std::string kitsInUse (const hocket::project::Project& project, hocket::kits::KitCatalog& kits)
-    {
-        std::vector<std::string> names;
-
-        for (const auto& track : project.tracks)
-            for (const auto& device : track.devices)
-                if (device.type == hocket::project::DeviceType::drumSampler && kits.find (device.kit).kit != nullptr)
-                    if (const auto quoted = "'" + device.kit + "'"; std::ranges::find (names, quoted) == names.end())
-                        names.push_back (quoted);
-
-        if (names.empty())
-            return {};
-
-        std::string text = names.size() == 1 ? "kit " : "kits ";
-
-        for (std::size_t i = 0; i < names.size(); ++i)
-            text += (i == 0 ? "" : i + 1 == names.size() ? " and " : ", ") + names[i];
-
-        return text;
-    }
-
-    // What loading the kits in use found that their headers couldn't say:
-    // samples the decoder refused, and pieces that peak above full scale. The
-    // overview says the same.
-    void reportKitLoads (const hocket::project::Project& project, hocket::kits::KitCatalog& kits)
-    {
-        std::vector<std::string> reported;
-
-        for (const auto& track : project.tracks)
-            for (const auto& device : track.devices)
-            {
-                if (device.type != hocket::project::DeviceType::drumSampler || std::ranges::find (reported, device.kit) != reported.end())
-                    continue;
-
-                reported.push_back (device.kit);
-                const auto* kit = kits.find (device.kit).kit;
-
-                if (kit == nullptr)
-                    continue;
-
-                for (const auto& problem : kit->loaded.problems)
-                    std::cerr << "Note: kit '" << device.kit << "': " << problem << ".\n";
-
-                for (const auto& loud : kit->loaded.overFullScale)
-                {
-                    char peak[32];
-                    std::snprintf (peak, sizeof (peak), "%+.2f", loud.peak);
-                    std::cerr << "Note: kit '" << device.kit << "': piece " << loud.piece << "'s sample peaks at " << peak << " dBFS, above full scale.\n";
-                }
-            }
-    }
-
     int checkProject (const std::string& folder)
     {
         const auto result = hocket::project::load (hocket::pathFromUtf8 (folder));
@@ -239,6 +186,20 @@ namespace
         std::string user = "user";
     };
 
+    // The person's name follows the rules for an author's (SPEC §3.1), as an
+    // API client's does: one line, at most 64 bytes, and not history's words.
+    std::string userNameProblem (const std::string& name)
+    {
+        if (! hocket::project::isAuthorNameText (name, 64))
+            return "--user: a name is one line of text, 1 to 64 bytes, with no space at either end and no control character or invisible one, "
+                   "like a zero-width space, e.g. \"Lee\"";
+
+        if (hocket::commands::isReservedName (name))
+            return "--user: history calls the reader \"you\" and everyone else \"others\", so neither can be a name; use your own, e.g. \"Lee\"";
+
+        return {};
+    }
+
     std::optional<NewOptions> parseNewOptions (const std::vector<std::string>& arguments)
     {
         if (arguments.size() < 3 || arguments[1] != "--new")
@@ -260,6 +221,12 @@ namespace
     int newProject (const NewOptions& options)
     {
         const auto folder = hocket::pathFromUtf8 (options.folder);
+
+        if (const auto problem = userNameProblem (options.user); ! problem.empty())
+        {
+            std::cerr << problem << "\n";
+            return 1;
+        }
 
         if (const auto error = hocket::storage::createProject (folder, { options.user }); ! error.empty())
         {
@@ -382,6 +349,9 @@ namespace
                 return {};
         }
 
+        if (options.error.empty())
+            options.error = userNameProblem (options.user);
+
         return options;
     }
 
@@ -417,16 +387,17 @@ namespace
 
     // Runs on the message thread while --play plays: stops the message loop on
     // Ctrl+C, says when playback stops by itself, closes API transactions left
-    // idle, keeps the recovery copy up to date, saves when S is pressed, and,
-    // with --watch, sends each project file saved outside Hocket to the bus.
+    // idle and connections that never said hello, keeps the recovery copy up
+    // to date, saves when S is pressed, and, with --watch, sends each project
+    // file saved outside Hocket to the bus.
     class PlayLoop final : private juce::Timer
     {
     public:
         PlayLoop (hocket::commands::CommandBus& commandBus, const hocket::engine::EditSync& editSync,
-                  const hocket::engine::PlaybackDevice& playbackDevice, hocket::api::Handler& apiHandler,
+                  const hocket::engine::PlaybackDevice& playbackDevice, hocket::api::Handler& apiHandler, hocket::api::Server& apiServer,
                   hocket::storage::ProjectFolder& projectFolder, hocket::storage::RecoveryKeeper& recoveryKeeper, bool watch,
                   hocket::commands::Author localUser)
-            : sync (editSync), device (playbackDevice), api (apiHandler), recovery (recoveryKeeper), saveKeys (commandBus, localUser),
+            : sync (editSync), device (playbackDevice), api (apiHandler), server (apiServer), recovery (recoveryKeeper), saveKeys (commandBus, localUser),
               deviceWhilePlaying (playbackDevice.description())
         {
             if (watch)
@@ -441,6 +412,7 @@ namespace
         const hocket::engine::EditSync& sync;
         const hocket::engine::PlaybackDevice& device;
         hocket::api::Handler& api;
+        hocket::api::Server& server;
         hocket::storage::RecoveryKeeper& recovery;
         hocket::storage::SaveKeys saveKeys;
         std::optional<hocket::storage::WatchedFolder> watched;
@@ -463,6 +435,7 @@ namespace
                 reportStopByItself();
                 reportStall();
                 api.checkIdle();
+                server.closeSilentConnections();
                 pollWatcher();
 
                 for (const auto key : hocket::typedKeys())
@@ -757,7 +730,7 @@ namespace
 
         // Said before and after, so a Ctrl+C can be timed to land while they
         // load (step 8's check, tools/acceptance/Check-CtrlCWhileLoading.ps1).
-        const auto loading = kitsInUse (bus.project(), kits);
+        const auto loading = hocket::kits::kitsInUse (bus.project(), kits);
 
         if (! loading.empty())
             std::cout << "Loading " << loading << std::endl;
@@ -770,11 +743,9 @@ namespace
             if (stoppedBeforePlaying (", while the kits were loading"))
                 return 0; // the library lets the kit it's building finish, then drops it
 
-        if (! loading.empty())
-            std::cout << "Loaded in " << std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::steady_clock::now() - loadStarted).count()
-                      << " ms" << std::endl;
-
-        reportKitLoads (bus.project(), kits);
+        for (const auto& line : hocket::kits::describeLoads (bus.project(), kits,
+                                                             std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::steady_clock::now() - loadStarted)))
+            (line.problem ? std::cerr : std::cout) << line.text << std::endl;
 
         if (stoppedBeforePlaying (""))
             return 0;
@@ -793,6 +764,7 @@ namespace
         hocket::api::HandlerOptions apiOptions;
         apiOptions.token = token;
         apiOptions.serverName = "hocket-headless";
+        apiOptions.localUser = options.user;
         apiOptions.log = log;
         hocket::api::Handler api (bus, std::move (apiOptions));
 
@@ -828,7 +800,7 @@ namespace
                   << hocket::storage::SaveKeys::hint << "; Ctrl+C to stop." << std::endl;
 
         {
-            PlayLoop loop (bus, sync, playbackDevice, api, *projectFolder, recoveryKeeper, options.watch, localUser);
+            PlayLoop loop (bus, sync, playbackDevice, api, server, *projectFolder, recoveryKeeper, options.watch, localUser);
             juce::MessageManager::getInstance()->runDispatchLoop();
         }
 

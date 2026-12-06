@@ -1,6 +1,7 @@
 // Planning the track commands.
 
 #include "core/commands/Planning.h"
+#include "core/Quoting.h"
 #include "core/project/Rules.h"
 #include "core/units/Units.h"
 
@@ -835,7 +836,7 @@ edits::Plan plan (const project::Project& project, const ChangeDrumMap& command)
             for (std::size_t i = 1; i < nearest.size(); ++i)
                 suggestion += (i + 1 == nearest.size() ? " or " : ", ") + nearest[i];
 
-            return fail ("there's no " + doubleQuoted (name) + " in it to remove" + (suggestion.empty() ? "" : suggestion + "?"));
+            return fail ("there's no " + quotedInput (name, '"') + " in it to remove" + (suggestion.empty() ? "" : suggestion + "?"));
         }
 
         names.erase (*note);

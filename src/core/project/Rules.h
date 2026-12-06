@@ -34,6 +34,38 @@ namespace hocket::project
     // U+2029), 1 to maxBytes bytes long: text that a list can show on one line.
     bool isOneLineText (std::string_view text, std::size_t maxBytes);
 
+    // The text with what isOneLineText refuses taken out (control characters,
+    // line and paragraph separators, bytes that aren't UTF-8), cut at a
+    // character boundary to at most maxBytes: for a name taken from elsewhere,
+    // like an MCP client's. Empty if nothing is left.
+    std::string oneLineText (std::string_view text, std::size_t maxBytes);
+
+    // A track's, save's or transaction's name (SPEC §4.4): one line of text
+    // (isOneLineText) with no character that's invisible or changes the
+    // direction of the text around it (zero-width spaces, direction marks
+    // and overrides, the byte order mark, Hangul fillers, tags), so one name
+    // can't pass for another. The zero-width joiner and non-joiner are
+    // allowed: emoji and some scripts need them. Variation selectors are
+    // allowed too. Names keep confusion out; they aren't a security boundary.
+    bool isNameText (std::string_view text, std::size_t maxBytes);
+
+    // What a message says isNameText asks of a name's characters.
+    inline constexpr std::string_view nameCharactersRule = "none that's invisible or changes the text's direction, like a zero-width space";
+
+    // An author's name or label (SPEC §3.1): as isNameText, with the joiners
+    // refused too, and no space at either end, so nothing in it hides.
+    bool isAuthorNameText (std::string_view text, std::size_t maxBytes);
+
+    // The text with what isAuthorNameText refuses taken out, and cut at a
+    // character boundary to at most maxBytes: for a name taken from
+    // elsewhere, like an MCP client's. Empty if nothing is left.
+    std::string authorNameText (std::string_view text, std::size_t maxBytes);
+
+    // "this one has U+200B, which is invisible or changes the direction of
+    // the text around it", for the first such character in the text, or
+    // nullopt if it has none: to end a message about a name.
+    std::optional<std::string> hiddenCharacterNote (std::string_view text, bool joinersAllowed);
+
     //==============================================================================
     enum class IdKind
     {

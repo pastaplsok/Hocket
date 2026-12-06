@@ -34,6 +34,57 @@ function Test-Stop ([string] $Name, [string] $Log, [string] $HowItEnded, [int] $
     }
 }
 
+# A case's results against the patterns expected. -Failing marks a case whose fix
+# hasn't landed (bug sweep area 4): it must not match yet, like doctest's should_fail.
+function Test-Results ([string] $Name, $Results, [string[]] $Expected, [switch] $Failing) {
+    $actual = @(@($Results) | ForEach-Object { "$($_.Result) $($_.Check): $($_.Detail)" })
+    $matched = $actual.Count -eq $Expected.Count
+
+    for ($i = 0; $matched -and $i -lt $Expected.Count; $i++) {
+        $matched = $actual[$i] -like $Expected[$i]
+    }
+
+    Write-Outcome $Name $matched $Failing $Expected $actual
+}
+
+# A value against the one expected, compared exactly.
+function Test-Value ([string] $Name, $Actual, $Expected, [switch] $Failing) {
+    Write-Outcome $Name ($Actual -ceq $Expected) $Failing @("$Expected") @("$Actual")
+}
+
+function Write-Outcome ([string] $Name, [bool] $Matched, [bool] $Failing, [string[]] $Expected, [string[]] $Actual) {
+    if ($Failing) {
+        if ($Matched) {
+            $script:failures++
+            Write-Host "FAILED: $Name now gives what it should, so take its -Failing off"
+        }
+        else {
+            Write-Host "ok (fails, as marked): $Name"
+        }
+
+        return
+    }
+
+    if ($Matched) {
+        Write-Host "ok: $Name"
+        return
+    }
+
+    $script:failures++
+    Write-Host "FAILED: $Name"
+    Write-Host "  expected:"
+    $Expected | ForEach-Object { Write-Host "    $_" }
+    Write-Host "  got:"
+    $Actual | ForEach-Object { Write-Host "    $_" }
+}
+
+# Writes a log for a case, and returns its path.
+function New-Log ([string] $Text) {
+    $logFile = Join-Path $folder 'run.log'
+    [IO.File]::WriteAllText($logFile, $Text, (New-Object System.Text.UTF8Encoding($false)))
+    return $logFile
+}
+
 $playing = "Playing on Test: Speakers, 44100 Hz, 256 samples (5.8 ms)`nplaying 1.1 to 3.1 on a loop. Ctrl+C to stop.`n"
 
 try {
@@ -75,6 +126,104 @@ try {
         'FAIL --play stops cleanly on Ctrl+C: *token file removed: False*',
         'PASS No xruns: *',
         'NOTE Late audio callbacks: *')
+
+    #--------------------------------------------------------------------------
+    # Bug sweep area 4, finding 3: the tests' checks passed when no tests ran.
+    $ctestHead = "Test project D:/Projects/Hocket/build/vs2026`n"
+
+    Test-Results 'CTest found no tests' (Get-TestRunResult 'The tests pass' (New-Log "${ctestHead}No tests were found!!!`n") 0) @(
+        'FAIL The tests pass: no tests ran; see *')
+
+    Test-Results 'CTest ran them all' (Get-TestRunResult 'The tests pass' (New-Log "${ctestHead}100% tests passed, 0 tests failed out of 22`n`nTotal Test time (real) = 301.20 sec`n") 0) @(
+        'PASS The tests pass: 22 tests ran; 100% tests passed, 0 tests failed out of 22; see *')
+
+    Test-Results 'CTest had a failure' (Get-TestRunResult 'The tests pass' (New-Log "${ctestHead}95% tests passed, 1 tests failed out of 22`n") 8) @(
+        'FAIL The tests pass: 22 tests ran; 95% tests passed, 1 tests failed out of 22; see *')
+
+    Test-Results 'doctest ran them all' (Get-TestRunResult 'The engine tests pass' (New-Log "[doctest] test cases:  170 |  170 passed | 0 failed | 0 skipped`n[doctest] Status: SUCCESS!`n") 0) @(
+        'PASS The engine tests pass: 170 tests ran; *')
+
+    Test-Results 'doctest ran none' (Get-TestRunResult 'The engine tests pass' (New-Log "[doctest] test cases:    0 |    0 passed | 0 failed | 0 skipped`n") 0) @(
+        'FAIL The engine tests pass: no tests ran; see *')
+
+    Test-Results 'a test program that crashed before its summary' (Get-TestRunResult 'The engine tests pass' (New-Log "[doctest] doctest version is `"2.4.11`"`n") -1073741819) @(
+        'FAIL The engine tests pass: no tests ran; see *')
+
+    #--------------------------------------------------------------------------
+    # Finding 4: the kit check passed when the kit didn't load.
+    Test-Results 'the kit loaded' (Get-KitLoadResult (New-Log "Loading kit 'electronic'`nLoaded kit 'electronic' in 41 ms`n") 'electronic') @(
+        "PASS --play loads the bundled kit before playing: Loaded kit 'electronic' in 41 ms")
+
+    Test-Results "the kit couldn't be loaded, as --play used to say it" (Get-KitLoadResult (New-Log "Loading kit 'electronic'`nLoaded in 41 ms`nNote: kit 'electronic': it couldn't be loaded: no samples.`n") 'electronic') @(
+        "FAIL --play loads the bundled kit before playing: *")
+
+    Test-Results "the kit couldn't be loaded" (Get-KitLoadResult (New-Log "Loading kit 'electronic'`nCouldn't load kit 'electronic': no samples, so its tracks are silent.`n") 'electronic') @(
+        "FAIL --play loads the bundled kit before playing: *Couldn't load kit 'electronic'*")
+
+    Test-Results 'a sample in the kit wouldn''t decode' (Get-KitLoadResult (New-Log "Loading kit 'electronic'`nLoaded kit 'electronic' in 41 ms`nNote: kit 'electronic': the sample for piece 'snare', 'snare.wav', isn't a WAV file.`n") 'electronic') @(
+        "FAIL --play loads the bundled kit before playing: *Note: kit 'electronic'*")
+
+    Test-Results 'another kit loaded, not this one' (Get-KitLoadResult (New-Log "Loading kit 'acoustic'`nLoaded kit 'acoustic' in 41 ms`n") 'electronic') @(
+        "FAIL --play loads the bundled kit before playing: *")
+
+    #--------------------------------------------------------------------------
+    # Finding 8: clip texts compared ignoring case, and two failed reads alike.
+    Test-Value 'the same text is the same' (Test-SameText "@length 1bar`n" "@length 1bar`n") $true
+    Test-Value 'texts differing only in case differ' (Test-SameText "1.1 Eb2 1/4 v100`n" "1.1 EB2 1/4 v100`n") $false
+    Test-Value 'two failed reads are not the same text' (Test-SameText $null $null) $false
+
+    # And the recovery-copy checks passed when no copy was ever written.
+    Test-Results 'a copy written, then removed' (Get-RecoveryCopyRemovedResult 'The copy goes' 'C:\copy\1' 0.4) @(
+        'PASS The copy goes: within 0.4 s')
+    Test-Results 'no copy written, so none to remove' (Get-RecoveryCopyRemovedResult 'The copy goes' $null 0) @(
+        'FAIL The copy goes: no recovery copy was written, so there was none to remove')
+    Test-Results 'a copy written earlier, none left' (Get-NoRecoveryCopyLeftResult 'None left' 'C:\copy\1' @()) @(
+        'PASS None left: ')
+    Test-Results 'no copy ever written, none left' (Get-NoRecoveryCopyLeftResult 'None left' $null @()) @(
+        'FAIL None left: no recovery copy was written in this run, so none left proves nothing')
+
+    #--------------------------------------------------------------------------
+    # PR #4's review (2026-12-05): its throwaway tests' cases that the ones
+    # above don't cover, each given output it should reject (or accept).
+    Test-Results 'CTest ran 0 of 0' (Get-TestRunResult 'The tests pass' (New-Log "${ctestHead}100% tests passed, 0 tests failed out of 0`n") 0) @(
+        'FAIL The tests pass: no tests ran; see *')
+    Test-Results "a doctest summary in a test's output, but CTest ran none" (Get-TestRunResult 'The tests pass' (New-Log "[doctest] test cases: 12 | 12 passed | 0 failed`n100% tests passed, 0 tests failed out of 0`n") 0) @(
+        'FAIL The tests pass: no tests ran; see *')
+    Test-Results 'the kit loaded, but a piece peaks above full scale' (Get-KitLoadResult (New-Log "Loaded kit 'electronic' in 41 ms`nNote: kit 'electronic': piece kick's sample peaks at +0.40 dBFS, above full scale.`n") 'electronic') @(
+        "FAIL --play loads the bundled kit before playing: *")
+    Test-Results 'a kit with a longer name loaded' (Get-KitLoadResult (New-Log "Loaded kits 'electronic-2' and 'acoustic' in 9 ms`n") 'electronic') @(
+        "FAIL --play loads the bundled kit before playing: *")
+    Test-Results 'the line in lower case' (Get-KitLoadResult (New-Log "loaded kit 'electronic' in 9 ms`n") 'electronic') @(
+        "FAIL --play loads the bundled kit before playing: *")
+    Test-Results 'the kit loaded among others, another with a problem' (Get-KitLoadResult (New-Log "Loaded kits 'acoustic' and 'electronic' in 9 ms`nNote: kit 'acoustic': piece x's sample peaks at +1.00 dBFS, above full scale.`n") 'electronic') @(
+        "PASS --play loads the bundled kit before playing: Loaded kits 'acoustic' and 'electronic' in 9 ms")
+    Test-Value 'texts differing in their line endings differ' (Test-SameText "a`r`nb" "a`nb") $false
+    Test-Value 'a failed read is no text' (Test-SameText 'x' $null) $false
+    Test-Results 'a copy written, still there' (Get-RecoveryCopyRemovedResult 'The copy goes' 'C:\copy\1' $null) @(
+        'FAIL The copy goes: still there after 3 s')
+    Test-Results 'a copy written earlier, one left' (Get-NoRecoveryCopyLeftResult 'None left' 'C:\copy\1' @('C:\copy\2')) @(
+        'FAIL None left: C:\copy\2')
+
+    # Read-Clip, with read_clip's answers made up: a failed read never passes for a text.
+    function Invoke-Tool ($Tool, $Arguments) { [pscustomobject] @{ IsError = $true; Text = "there's no clip clp-bass"; Blocks = @("there's no clip clp-bass") } }
+    Test-Value 'read_clip failed' $(try { Read-Clip 'clp-bass' | Out-Null; 'read' } catch { 'threw' }) 'threw'
+    function Invoke-Tool ($Tool, $Arguments) { [pscustomobject] @{ IsError = $false; Text = 'clip clp-bass'; Blocks = @('clip clp-bass') } }
+    Test-Value 'read_clip answered without the text' $(try { Read-Clip 'clp-bass' | Out-Null; 'read' } catch { 'threw' }) 'threw'
+    function Invoke-Tool ($Tool, $Arguments) { [pscustomobject] @{ IsError = $false; Text = 'clip clp-bass'; Blocks = @('clip clp-bass', "@length 2bars`n") } }
+    Test-Value 'read_clip answered' (Read-Clip 'clp-bass') "@length 2bars`n"
+
+    #--------------------------------------------------------------------------
+    # Finding 10: Check-CtrlCWhileLoading.ps1, when the kit couldn't be
+    # loaded, said FAIL with a reason that read like a pass.
+    $verdict = Get-CtrlCWhileLoadingResult 0 '' $true "Loading kit 'electronic'`nstopped before playing, while the kits were loading`n" 0 $false
+    Test-Value 'Ctrl+C landed while the kit loaded' $verdict.Result 'PASS'
+    $verdict = Get-CtrlCWhileLoadingResult 0 '' $true "Loading kit 'electronic'`nLoaded kit 'electronic' in 41 ms`nPlaying on Windows Audio`n" 0 $false
+    Test-Value 'the kit had loaded before the Ctrl+C' $verdict.Result 'INCONCLUSIVE'
+    $verdict = Get-CtrlCWhileLoadingResult 0 '' $true "stopped before playing, while the kits were loading`n" 1 $true
+    Test-Value 'it stopped while the kit loaded, but not cleanly' $verdict.Result 'FAIL'
+    $verdict = Get-CtrlCWhileLoadingResult 0 '' $true "Loading kit 'electronic'`nCouldn't load kit 'electronic': no samples, so its tracks are silent.`nPlaying on Windows Audio`n" 0 $false
+    Test-Value "the kit couldn't be loaded: FAIL" $verdict.Result 'FAIL'
+    Test-Value "the kit couldn't be loaded, and the reason says so" ($verdict.Detail -clike "*Couldn't load kit 'electronic'*") $true
 }
 finally {
     Remove-Item -Recurse -Force $folder -ErrorAction SilentlyContinue

@@ -297,12 +297,30 @@ namespace hocket::commands
         std::string name;    // "Lee", "Claude", "script:walking-bass"
         std::string session; // the client's session ID; empty for the person at the DAW
         std::string label;   // optional, chosen by the client, e.g. "drums"
+        int number = 0;      // 2 or more when an earlier session showed with the same name and label (SPEC §3.1); 0 otherwise
 
         bool operator== (const Author& other) const { return name == other.name && session == other.session; }
     };
 
-    // "Claude", or "Claude (drums)" with a label.
+    // "Claude", or "Claude (drums)" with a label; with a session number,
+    // "Claude (session 2)" or "Claude (drums, session 2)".
     std::string displayName (const Author& author);
+
+    // The display name without its session number, for what outlives the
+    // run of Hocket that numbered it: the author of a kept save.
+    std::string nameForSaves (const Author& author);
+
+    // What two names are compared by, wherever names are matched: history's
+    // author filter, the reserved names, and numbering sessions that would
+    // show the same (SPEC §3.1). Neither letters' case nor variation
+    // selectors count. Names keep confusion out, not anyone with the token:
+    // look-alike letters from other alphabets aren't matched.
+    std::string nameKey (std::string_view name);
+
+    // "you" and "others", as nameKey compares them: history's words for the
+    // reader and for everyone else (SPEC §3.1, §6.4), so no author may be
+    // called either.
+    bool isReservedName (std::string_view name);
 
     // How a message to `reader` names `author`: "you" for the reader; otherwise
     // the display name, plus " in another session" when it alone would look

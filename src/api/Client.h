@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace ix
 {
@@ -39,19 +40,24 @@ namespace hocket::api
         {
             answered,
             closed,  // the connection closed before the response came, or wasn't open
-            timedOut // no response in time; if one comes later, it's dropped
+            timedOut // no response in time; if one comes later, takeLateResponses() has it
         };
 
         struct Response
         {
             Status status;
             nlohmann::json message; // when answered: the JSON-RPC response, with "result" or "error"
+            std::int64_t id = 0;    // the request's; 0 if it wasn't sent
         };
 
         // Sends a JSON-RPC request and waits for its response.
         Response request (const std::string& method, const nlohmann::json& params, std::chrono::milliseconds timeout);
 
         void close();
+
+        // The responses that came for requests no longer waited for (they
+        // timed out), on this connection, oldest first, each once.
+        std::vector<nlohmann::json> takeLateResponses();
 
     private:
         struct State;
