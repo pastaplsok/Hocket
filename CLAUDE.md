@@ -82,7 +82,11 @@ python tools\kits\make-electronic-kit.py          # --check: does the kit on dis
 ## Working style
 - Propose a plan before large changes; keep milestones small
 - When something in the spec turns out to be wrong or awkward in practice, say so and propose the fix rather than working around it
-- Branches: milestone steps commit straight to `main`. A larger batch of fixes (a code review's, say) goes on a branch, pushed, with a PR to merge it. The PR is reviewed in a fresh session before it's merged, and merged only when Lee says (Lee, 2026-11-27).
+- Branches: milestone steps commit straight to `main`. A larger batch of fixes (a code review's, say) goes on a branch, pushed, with a PR to merge it. The PR is reviewed in a fresh session, or by `/cold-review`, before it's merged, and merged only when Lee says (Lee, 2026-11-27).
+- **Skills** (`.claude/skills/`, Lee starts them): `/start-step` starts a milestone step, `/sweep` sweeps one area for bugs, `/cold-review` has an agent that hasn't seen the work review a branch, PR or commit range.
+- **Work is risky or routine** (Lee, 2026-12-12). Risky: the audio thread, saving and files, the file format, the API and tools. Everything else is routine. Only risky parts wait for Lee: after one, stop with its report. Routine parts carry on.
+- **Every report goes in PROGRESS.md**, in the record of its step or sweep, with a **For Lee to check** list (choices Lee may want to change, surprises, anything left undone), committed and pushed: chat Claude reads it from the repository (Lee, 2026-12-12). Then tell Lee in a few lines.
+- **After a `/cold-review`**, record its findings in PROGRESS.md the same way, commit and push, and fix nothing until Lee has decided what gets fixed (Lee, 2026-12-12).
 - Commit after each part of a step's build order, updating PROGRESS.md as each part lands (Lee, 2026-11-12).
 - A batch of fixes starts with each finding's test, failing (`doctest::should_fail`, or skipped if it would end the run), committed first; each fix takes its own mark off (Lee, 2026-11-24 and 2026-11-25).
 - Small follow-ups that finish a step Lee has approved (a fix, a clearer message, a missing test) can be committed and pushed without asking. Anything that changes the file format, a spec decision, or behaviour outside the step waits for Lee.
