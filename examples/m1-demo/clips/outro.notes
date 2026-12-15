@@ -1,0 +1,84 @@
+@length 8bars
+
+# the beat without ghosts or maracas, then hats fading, then one last hit
+1.1      kick  1/16  v115
+1.1      hat-closed  1/16  v55
+1.1.3    hat-closed  1/16  v78
+1.2      snare 1/16  v100
+1.2      hat-closed  1/16  v55
+1.2.3    hat-closed  1/16  v78
+1.3      hat-closed  1/16  v55
+1.3.3    kick  1/16  v105
+1.3.3    hat-closed  1/16  v78
+1.4      snare 1/16  v100
+1.4      hat-closed  1/16  v55
+1.4.3    hat-closed  1/16  v78
+
+2.1      kick  1/16  v115
+2.1      hat-closed  1/16  v55
+2.1.3    hat-closed  1/16  v78
+2.2      snare 1/16  v100
+2.2      hat-closed  1/16  v55
+2.2.3    hat-closed  1/16  v78
+2.3      hat-closed  1/16  v55
+2.3.3    kick  1/16  v105
+2.3.3    hat-closed  1/16  v78
+2.4      snare 1/16  v100
+2.4      hat-closed  1/16  v55
+2.4.3    hat-closed  1/16  v78
+
+3.1      kick  1/16  v115
+3.1      hat-closed  1/16  v55
+3.1.3    hat-closed  1/16  v78
+3.2      snare 1/16  v100
+3.2      hat-closed  1/16  v55
+3.2.3    hat-closed  1/16  v78
+3.3      hat-closed  1/16  v55
+3.3.3    kick  1/16  v105
+3.3.3    hat-closed  1/16  v78
+3.4      snare 1/16  v100
+3.4      hat-closed  1/16  v55
+3.4.3    hat-closed  1/16  v78
+
+4.1      kick  1/16  v115
+4.1      hat-closed  1/16  v55
+4.1.3    hat-closed  1/16  v78
+4.2      snare 1/16  v100
+4.2      hat-closed  1/16  v55
+4.2.3    hat-closed  1/16  v78
+4.3      hat-closed  1/16  v55
+4.3.3    kick  1/16  v105
+4.3.3    hat-closed  1/16  v78
+4.4      snare 1/16  v100
+4.4      hat-closed  1/16  v55
+4.4.3    hat-closed  1/16  v78
+
+5.1      hat-closed  1/16  v45
+5.1.3    hat-closed  1/16  v62
+5.2      hat-closed  1/16  v45
+5.2.3    hat-closed  1/16  v62
+5.3      hat-closed  1/16  v45
+5.3.3    hat-closed  1/16  v62
+5.4      hat-closed  1/16  v45
+5.4.3    hat-closed  1/16  v62
+
+6.1      hat-closed  1/16  v45
+6.1.3    hat-closed  1/16  v62
+6.2      hat-closed  1/16  v45
+6.2.3    hat-closed  1/16  v62
+6.3      hat-closed  1/16  v45
+6.3.3    hat-closed  1/16  v62
+6.4      hat-closed  1/16  v45
+6.4.3    hat-closed  1/16  v62
+
+7.1      hat-closed  1/16  v35
+7.1.3    hat-closed  1/16  v48
+7.2      hat-closed  1/16  v35
+7.2.3    hat-closed  1/16  v48
+7.3      hat-closed  1/16  v35
+7.3.3    hat-closed  1/16  v48
+7.4      hat-closed  1/16  v35
+7.4.3    hat-closed  1/16  v48
+
+8.1      kick  1/16  v110
+8.1      crash 1/16  v80

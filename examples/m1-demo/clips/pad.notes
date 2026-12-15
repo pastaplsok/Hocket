@@ -1,0 +1,10 @@
+@length 8bars
+
+# soft pad, with the roots, for the sections without bass
+1.1      [F2 Ab3 C4 Eb4 G4]  2/1   v55
+
+3.1      [Db2 Ab3 C4 Eb4 F4]  2/1   v55
+
+5.1      [Eb2 G3 Bb3 Eb4 F4]  2/1   v55
+
+7.1      [C2 Bb3 D4 Eb4 G4]  2/1   v55
