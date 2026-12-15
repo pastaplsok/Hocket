@@ -6,6 +6,8 @@
 #include "core/notes/NotesSyntax.h"
 
 #include <algorithm>
+#include <charconv>
+#include <map>
 #include <optional>
 #include <sstream>
 #include <thread>
@@ -85,6 +87,58 @@ namespace
         return notes::parseMeter (overview.substr (start, end == std::string::npos ? std::string::npos : end - start)).value;
     }
 
+    // The text after `before` on the line of `text` it's found on, up to the end of that line.
+    std::optional<std::string> restOfLine (const std::string& text, std::string_view before, std::size_t from = 0)
+    {
+        const auto at = text.find (before, from);
+
+        if (at == std::string::npos)
+            return {};
+
+        const auto start = at + before.size();
+        const auto end = text.find ('\n', start);
+        return text.substr (start, end == std::string::npos ? std::string::npos : end - start);
+    }
+
+    // The clip's track, from read_clip's first block: "clip clp-beat on track trk-drums \"Drums\"\n...".
+    std::optional<std::string> trackIn (const std::string& details)
+    {
+        const auto rest = restOfLine (details, " on track ");
+
+        if (! rest || rest->empty())
+            return {};
+
+        return rest->substr (0, rest->find (' '));
+    }
+
+    // The track's drum map, from its line in the overview's track list:
+    // "- trk-drums \"Drums\" (drums; ...), devices: ..., drum map: standard, rim=37".
+    // No map (nullopt inside) for a track whose line has none, as a midi
+    // track's hasn't; nullopt if the track's line isn't there, or its map
+    // can't be read.
+    std::optional<std::optional<notes::DrumMap>> drumMapIn (const std::string& overview, const std::string& trackId)
+    {
+        // Only the track list: the kits' lines after it also start with "- ".
+        const auto list = overview.find ("\nTracks, in display order:\n");
+        const auto listEnd = overview.find ("\n\n", list + 1);
+        const auto line = restOfLine (overview.substr (0, listEnd), "\n- " + trackId + " ", list);
+
+        if (list == std::string::npos || ! line)
+            return {};
+
+        // The track's name comes earlier on the line, so the last one is the map.
+        constexpr std::string_view label = ", drum map: ";
+        const auto at = line->rfind (label);
+
+        if (at == std::string::npos)
+            return std::optional<notes::DrumMap>();
+
+        if (auto map = drumMapFromText (std::string_view (*line).substr (at + label.size())))
+            return std::optional<notes::DrumMap> (std::move (*map));
+
+        return {};
+    }
+
     double percentile (std::vector<double> values, double fraction)
     {
         if (values.empty())
@@ -123,7 +177,7 @@ std::string connect (api::Client& client, const std::filesystem::path& tokenFile
     return {};
 }
 
-std::string rewriteText (const notes::Clip& original, int index, int count, bool vary, notes::Meter meter)
+std::string rewriteText (const notes::Clip& original, int index, int count, bool vary, notes::Meter meter, const notes::DrumMap* drumMap)
 {
     auto clip = original;
     clip.header.insert (clip.header.begin(), " hocket-stress: rewrite " + std::to_string (index + 1) + " of " + std::to_string (count));
@@ -132,7 +186,79 @@ std::string rewriteText (const notes::Clip& original, int index, int count, bool
         for (auto& note : clip.notes)
             note.pitch += note.pitch + 12 <= 127 ? 12 : -12;
 
-    return notes::write (clip, meter);
+    return notes::write (clip, meter, drumMap);
+}
+
+std::optional<notes::DrumMap> drumMapFromText (std::string_view text)
+{
+    // Note to name, so a name set on a note replaces the name it had.
+    std::map<int, std::string> names;
+    std::size_t index = 0;
+
+    for (std::size_t start = 0; start <= text.size(); ++index)
+    {
+        const auto end = std::min (text.find (',', start), text.size());
+        auto item = text.substr (start, end - start);
+        start = end + 1;
+
+        while (! item.empty() && item.front() == ' ')
+            item.remove_prefix (1);
+
+        while (! item.empty() && item.back() == ' ')
+            item.remove_suffix (1);
+
+        const auto removeName = [&names] (std::string_view name)
+        {
+            return std::erase_if (names, [name] (const auto& entry) { return entry.second == name; }) > 0;
+        };
+
+        // The map the changes begin from comes first, and only first.
+        if (item == "standard" || item == "empty")
+        {
+            if (index != 0)
+                return std::nullopt;
+
+            if (item == "standard")
+                names = notes::standardDrumMap().byNote();
+
+            continue;
+        }
+
+        if (index == 0)
+            return std::nullopt;
+
+        if (item.starts_with ("-"))
+        {
+            if (! removeName (item.substr (1)))
+                return std::nullopt;
+
+            continue;
+        }
+
+        const auto equals = item.find ('=');
+
+        if (equals == std::string_view::npos)
+            return std::nullopt;
+
+        const auto name = item.substr (0, equals);
+        const auto noteText = item.substr (equals + 1);
+        int note = -1;
+        const auto [noteEnd, problem] = std::from_chars (noteText.data(), noteText.data() + noteText.size(), note);
+
+        if (problem != std::errc() || noteEnd != noteText.data() + noteText.size() || note < 0 || note > 127 || notes::drumNameProblem (name))
+            return std::nullopt;
+
+        // A name moved to another note leaves its old one unnamed.
+        removeName (name);
+        names[note] = std::string (name);
+    }
+
+    notes::DrumMap map;
+
+    for (const auto& [note, name] : names)
+        map.add (name, note);
+
+    return map;
 }
 
 Report run (api::Client& client, const Options& options)
@@ -156,8 +282,20 @@ Report run (api::Client& client, const Options& options)
         return report;
     }
 
+    // On a drums track, the clip's notes are named by its drum map, which the overview shows.
+    const auto trackId = trackIn (read.blocks.front());
+    const auto drumMap = trackId ? drumMapIn (overview.blocks.front(), *trackId) : std::nullopt;
+
+    if (! drumMap)
+    {
+        report.error = "couldn't read " + (trackId ? "track " + *trackId + "'s drum map" : "clip " + options.clipId + "'s track")
+                     + " from " + (trackId ? "get_project_overview" : "read_clip's first block: " + firstLine (read.blocks.front()));
+        return report;
+    }
+
+    const auto* map = drumMap->has_value() ? &**drumMap : nullptr;
     const auto& originalText = read.blocks[1];
-    const auto original = notes::parse (originalText, *meter);
+    const auto original = notes::parse (originalText, *meter, map);
 
     if (! original.clip)
     {
@@ -177,7 +315,7 @@ Report run (api::Client& client, const Options& options)
         const auto sentAt = Clock::now();
         report.mostBehind = std::max (report.mostBehind, secondsBetween (due, sentAt));
 
-        const auto text = rewriteText (*original.clip, i, options.count, options.vary, *meter);
+        const auto text = rewriteText (*original.clip, i, options.count, options.vary, *meter, map);
         const auto result = callTool (client, "write_clip", { { "clip_id", options.clipId }, { "notes", text } }, options.replyTimeout);
 
         lastAnswer = Clock::now();

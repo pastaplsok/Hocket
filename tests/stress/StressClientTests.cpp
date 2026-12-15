@@ -200,3 +200,189 @@ TEST_CASE ("area 4 #9: hocket-stress reads the clip in the song's time signature
     CHECK (report.restored);
     CHECK (callText (client, "read_clip", { { "clip_id", "clp-bass" } }) == original);
 }
+
+//==============================================================================
+// Step 11, part 1: drum clips, whose notes are named by their track's drum map.
+
+namespace
+{
+    project::Project drumProject()
+    {
+        auto loaded = project::load (pathFromUtf8 (HOCKET_FIXTURES_DIR "/drum-project"));
+        REQUIRE (loaded.project);
+        return std::move (*loaded.project);
+    }
+
+    // read_clip's second block: the clip's text, exactly as stored.
+    std::string clipText (api::Client& client, const std::string& clipId)
+    {
+        const auto response = client.request ("tools/call", { { "name", "read_clip" }, { "arguments", { { "clip_id", clipId } } } }, 5s);
+        REQUIRE (response.status == api::Client::Status::answered);
+        const auto& content = response.message.at ("result").at ("content");
+        REQUIRE (content.size() == 2);
+        return content.at (1).at ("text").get<std::string>();
+    }
+
+    // Runs hocket-stress's rewrites of clipId against the Hocket the client is
+    // connected to, recording each text it sends as Hocket stored it.
+    struct DrumRun
+    {
+        stress::Report report;
+        std::string before;
+        std::string after;
+    };
+
+    DrumRun rewriteDrums (api::Client& client, const std::string& clipId, bool vary)
+    {
+        DrumRun result;
+        result.before = clipText (client, clipId);
+
+        stress::Options options;
+        options.clipId = clipId;
+        options.count = 4;
+        options.perSecond = 100.0;
+        options.vary = vary;
+        result.report = stress::run (client, options);
+        result.after = clipText (client, clipId);
+        return result;
+    }
+}
+
+TEST_CASE ("step 11: hocket-stress rewrites a drum clip, whose notes are named by its track's drum map, and puts it back")
+{
+    testing::TemporaryFolder folder { testing::unicodeName };
+    const auto tokenFile = folder.path / pathFromUtf8 ("api.json");
+    testing::FakeHocket hocket (tokenFile, testPort, drumProject());
+
+    api::Client client;
+    REQUIRE (stress::connect (client, tokenFile, "stress test", "stress-session") == "");
+
+    for (const auto vary : { false, true })
+    {
+        CAPTURE (vary);
+        const auto run = rewriteDrums (client, "clp-beat", vary);
+        CHECK (run.report.error == "");
+        CHECK (run.report.failures.empty());
+        CHECK (run.report.applied == 4);
+        CHECK (run.report.restored);
+        CHECK (run.after == run.before);
+    }
+
+    // Each steady rewrite was the clip's own text with a comment at the top; the
+    // varied ones' odd rewrites had every note an octave up, written by name
+    // where the map names the note: kick (36) as tom-mid-high (48).
+    const auto history = callText (client, "history", { { "limit", 100 } });
+    CHECK (contains (history, "all 10 entries"));
+}
+
+TEST_CASE ("step 11: a drum clip's rewrites keep its names, and the varied ones move them an octave through the map")
+{
+    const auto& map = notes::standardDrumMap();
+    const auto beat = "# two-step\n@length 1bar\n\n1.1      [kick hat-closed]  1/16  v110\n1.4.3    snare 1/16  v28  # ghost\n1.4.4    A#5   1/16  v90\n";
+    const auto original = notes::parse (beat, {}, &map);
+    REQUIRE (original.clip);
+
+    CHECK (stress::rewriteText (*original.clip, 0, 4, false, {}, &map) == "# hocket-stress: rewrite 1 of 4\n" + std::string (beat));
+    CHECK (stress::rewriteText (*original.clip, 2, 4, true, {}, &map) == "# hocket-stress: rewrite 3 of 4\n" + std::string (beat));
+
+    // kick 36 -> 48 tom-mid-high, hat-closed 42 -> 54 tambourine, snare 38 -> 50
+    // tom-high; A#5 (82) has no name, and neither has A#6 (94).
+    const auto varied = stress::rewriteText (*original.clip, 1, 4, true, {}, &map);
+    CHECK (varied.starts_with ("# hocket-stress: rewrite 2 of 4\n# two-step\n@length 1bar\n"));
+
+    for (const auto* written : { "[tom-mid-high tambourine]", "tom-high", "A#6" })
+    {
+        CAPTURE (std::string (written));
+        CHECK (contains (varied, written));
+    }
+
+    const auto moved = notes::parse (varied, {}, &map);
+    REQUIRE (moved.clip);
+    REQUIRE (moved.clip->notes.size() == original.clip->notes.size());
+
+    for (std::size_t i = 0; i < moved.clip->notes.size(); ++i)
+        CHECK (moved.clip->notes[i].pitch == original.clip->notes[i].pitch + 12);
+}
+
+TEST_CASE ("step 11: hocket-stress reads a drum map the way the overview writes it")
+{
+    const auto& standard = notes::standardDrumMap();
+
+    const auto names = [] (const notes::DrumMap& map)
+    {
+        std::string text;
+
+        for (const auto& [note, name] : map.byNote())
+            text += (text.empty() ? "" : ", ") + name + "=" + std::to_string (note);
+
+        return text;
+    };
+
+    SUBCASE ("the standard map")
+    {
+        const auto map = stress::drumMapFromText ("standard");
+        REQUIRE (map);
+        CHECK (*map == standard);
+    }
+
+    SUBCASE ("the standard map with changes: a name on a note, one moved, one removed")
+    {
+        // rim takes sidestick's note; kick moves to kick2's, which leaves 36 unnamed; cabasa goes.
+        const auto map = stress::drumMapFromText ("standard, rim=37, kick=35, -cabasa");
+        REQUIRE (map);
+        CHECK (map->size() == standard.size() - 2);
+        CHECK (map->noteOf ("rim") == 37);
+        CHECK (map->noteOf ("kick") == 35);
+        CHECK (map->nameOf (36) == nullptr);
+        CHECK (! map->noteOf ("sidestick"));
+        CHECK (! map->noteOf ("kick2"));
+        CHECK (! map->noteOf ("cabasa"));
+        CHECK (map->noteOf ("snare") == 38);
+    }
+
+    SUBCASE ("an empty map, and one listed whole")
+    {
+        const auto empty = stress::drumMapFromText ("empty");
+        REQUIRE (empty);
+        CHECK (empty->empty());
+
+        const auto listed = stress::drumMapFromText ("empty, kick=36, snare=38, hats=42");
+        REQUIRE (listed);
+        CHECK (names (*listed) == "kick=36, snare=38, hats=42");
+    }
+
+    SUBCASE ("text that isn't a drum map")
+    {
+        for (const auto* text : { "", "standard,", "kick=36", "standard, kick", "standard, kick=128", "standard, Kick=36", "standard, empty" })
+        {
+            CAPTURE (std::string (text));
+            CHECK (! stress::drumMapFromText (text));
+        }
+    }
+}
+
+TEST_CASE ("step 11: hocket-stress reads each drum map the overview shows, and a drum clip named by it")
+{
+    testing::TemporaryFolder folder { testing::unicodeName };
+    const auto tokenFile = folder.path / pathFromUtf8 ("api.json");
+    testing::FakeHocket hocket (tokenFile, testPort, drumProject());
+
+    api::Client client;
+    REQUIRE (stress::connect (client, tokenFile, "stress test", "stress-session") == "");
+
+    // Each changes how the beat is written: hat-closed as hats, then everything
+    // but kick and snare as note names. Written as the overview writes them,
+    // its changes in note order.
+    for (const auto* drumMap : { "standard, rim=37, hats=42, -cabasa", "empty, kick=36, snare=38" })
+    {
+        CAPTURE (std::string (drumMap));
+        const auto set = callText (client, "set_track", { { "track_id", "trk-drums" }, { "drum_map", drumMap } });
+        REQUIRE_MESSAGE (contains (callText (client, "get_project_overview", Json::object()), std::string ("drum map: ") + drumMap + "\n"), set);
+
+        const auto run = rewriteDrums (client, "clp-beat", true);
+        CHECK (run.report.error == "");
+        CHECK (run.report.applied == 4);
+        CHECK (run.report.restored);
+        CHECK (run.after == run.before);
+    }
+}

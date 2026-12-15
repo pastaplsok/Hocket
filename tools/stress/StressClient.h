@@ -10,6 +10,9 @@
 // and a rebuilt Tracktion sequence and playback graph. With vary, every other
 // rewrite also moves the notes up an octave, so notes really come and go.
 //
+// It reads and writes the clip in the song's time signature, and on a drums
+// track with the track's drum map, both read from get_project_overview.
+//
 // When it's done, it writes the clip's original text back.
 
 #include "api/Client.h"
@@ -17,7 +20,9 @@
 
 #include <chrono>
 #include <filesystem>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace hocket::stress
@@ -38,8 +43,17 @@ namespace hocket::stress
     // The text of rewrite `index` (from 0) of `count`, made from the clip's own:
     // a comment line at the top says which one it is, so each differs from the
     // one before. With vary, odd ones also have every note an octave up (or
-    // down, where up won't fit). Written in the song's time signature.
-    std::string rewriteText (const notes::Clip& original, int index, int count, bool vary, notes::Meter meter = {});
+    // down, where up won't fit). Written in the song's time signature, and on
+    // a drums track with its drum map, so the notes it names keep their names
+    // (and a note moved an octave takes that note's name, if it has one).
+    std::string rewriteText (const notes::Clip& original, int index, int count, bool vary, notes::Meter meter = {},
+                             const notes::DrumMap* drumMap = nullptr);
+
+    // A drum map as get_project_overview shows it, and set_track's drum_map
+    // takes it: "standard", the standard map's changes after it ("standard,
+    // rim=37, -cabasa"), or "empty" and the whole map ("empty, kick=36,
+    // snare=38"). nullopt if the text isn't one.
+    std::optional<notes::DrumMap> drumMapFromText (std::string_view text);
 
     struct Report
     {

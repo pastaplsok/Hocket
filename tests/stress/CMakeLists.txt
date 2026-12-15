@@ -4,8 +4,10 @@ add_executable(hocket_stress_tests
 target_link_libraries(hocket_stress_tests PRIVATE hocket_stress_client hocket_api hocket_platform doctest::doctest_with_main)
 target_include_directories(hocket_stress_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests")
 
-# Tests load the example projects from the source tree, as checked out.
-target_compile_definitions(hocket_stress_tests PRIVATE HOCKET_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples")
+# Tests load the example projects and fixtures from the source tree, as checked out.
+target_compile_definitions(hocket_stress_tests PRIVATE
+    HOCKET_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples"
+    HOCKET_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures")
 
 hocket_enable_warnings(hocket_stress_tests)
 
