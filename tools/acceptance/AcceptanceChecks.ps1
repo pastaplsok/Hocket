@@ -161,6 +161,23 @@ function Get-NoRecoveryCopyLeftResult ([string] $Check, $Written, [object[]] $Le
 
 <#
 .SYNOPSIS
+Whether --play is still playing, with audio reaching the device, from
+get_project_overview's transport line: "Transport: playing ...", and nothing
+after it saying the device has stopped asking for audio.
+#>
+function Get-StillPlayingResult ([string] $Check, [string] $Overview) {
+    $line = @($Overview -split "`r?`n" | Where-Object { $_ -clike 'Transport: *' }) | Select-Object -First 1
+
+    if (-not $line) {
+        New-Check $Check $false "the overview has no transport line: $(($Overview -split "`r?`n")[0])"
+        return
+    }
+
+    New-Check $Check ($line -clike 'Transport: playing *' -and $line -cnotlike "*audio isn't reaching the device*") $line
+}
+
+<#
+.SYNOPSIS
 read_clip's text, exactly as stored, through Run-Acceptance.ps1's Invoke-Tool.
 It throws if read_clip fails, so a failed read can never pass for a text in a
 comparison.

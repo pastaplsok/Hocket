@@ -21,6 +21,10 @@ so it makes no sound. What it checks:
   - --play's keys, typed into its console: S saves; S won't save over a clip file edited by
     hand, and offers O, which does, keeping the edit as a kept save first;
   - hocket-stress: 200 rewrites at 20 a second during playback, all applied, the clip put back;
+    the same on the drum clip, through its track's drum map; and --structure, 200 commands
+    moving the drum clip to the song's end on the bass track and back, and muting and unmuting
+    the drums track, in turn (so the song grows and shrinks, and playback wraps), all applied
+    and put back; then --play is still playing, its audio reaching the device;
   - Ctrl+C stops --play cleanly (exit code 0, its "stopped" line, the token file removed), and
     the driver's xrun count, where it reports one, is 0. JUCE's count of late audio callbacks is
     a note, and so is the peak output level, which should be silence. AcceptanceChecks.ps1 makes
@@ -472,6 +476,22 @@ try {
     $exit = Invoke-Logged $stress @('--count', '200', '--rate', '20') $log
     $report = (Get-Content $log) -join ' / '
     Add-Result 'hocket-stress: 200 rewrites at 20 a second, all applied, the clip put back' ($exit -eq 0) $report
+
+    # The drum clip, read and written through its track's drum map.
+    $log = Join-Path $work 'stress-drums.log'
+    $exit = Invoke-Logged $stress @('--clip', 'clp-beat', '--count', '200', '--rate', '20') $log
+    $report = (Get-Content $log) -join ' / '
+    Add-Result 'hocket-stress on the drum clip: 200 rewrites at 20 a second, all applied, the clip put back' ($exit -eq 0) $report
+
+    # The structural mode: the drum clip moved to the song's end on the bass track and back,
+    # and the drums track muted and unmuted, in turn. The song grows to 4 bars and shrinks
+    # back to 2, so playback wraps whenever the playhead is in the bars that go.
+    $log = Join-Path $work 'stress-structure.log'
+    $exit = Invoke-Logged $stress @('--structure', '--clip', 'clp-beat', '--to-track', 'trk-bass', '--count', '200', '--rate', '20') $log
+    $report = (Get-Content $log) -join ' / '
+    Add-Result 'hocket-stress --structure: 200 moves and mutes at 20 a second, all applied, the clip and track put back' ($exit -eq 0) $report
+
+    Write-Results (Get-StillPlayingResult '--play plays on after the stress runs, its audio reaching the device' (Invoke-Tool 'get_project_overview').Text)
 }
 catch {
     Add-Result 'The checks against --play ran to the end' $false $_.Exception.Message

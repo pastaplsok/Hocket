@@ -224,6 +224,19 @@ try {
     $verdict = Get-CtrlCWhileLoadingResult 0 '' $true "Loading kit 'electronic'`nCouldn't load kit 'electronic': no samples, so its tracks are silent.`nPlaying on Windows Audio`n" 0 $false
     Test-Value "the kit couldn't be loaded: FAIL" $verdict.Result 'FAIL'
     Test-Value "the kit couldn't be loaded, and the reason says so" ($verdict.Detail -clike "*Couldn't load kit 'electronic'*") $true
+
+    #--------------------------------------------------------------------------
+    # Step 11, part 3: playback carried on through the structural stress, from
+    # the overview's transport line.
+    $playing = "Tempo 120 BPM, 4/4. The song is 2 bars long, from 1.1 to 3.1.`nTransport: playing the whole song, 1.1 to 3.1, on a loop; the playhead is at 2.3.`n`nTracks, in display order:`n"
+    Test-Results 'still playing' (Get-StillPlayingResult 'Plays on' $playing) @(
+        'PASS Plays on: Transport: playing the whole song, 1.1 to 3.1, on a loop; the playhead is at 2.3.')
+    Test-Results 'stopped' (Get-StillPlayingResult 'Plays on' "Tempo 120 BPM, 4/4.`nTransport: stopped. Play plays the whole song, 1.1 to 3.1, on a loop, from 1.1.`n") @(
+        'FAIL Plays on: Transport: stopped. *')
+    Test-Results 'playing, but no audio reaching the device' (Get-StillPlayingResult 'Plays on' "Transport: playing the whole song, 1.1 to 3.1, on a loop; the playhead is at 2.3. But audio isn't reaching the device: it has asked for none in 2.0 s (unplugged, or its driver stopped?), so nothing is heard.`n") @(
+        "FAIL Plays on: Transport: playing *But audio isn't reaching the device*")
+    Test-Results 'no transport line' (Get-StillPlayingResult 'Plays on' "there's no Hocket running") @(
+        "FAIL Plays on: the overview has no transport line: there's no Hocket running")
 }
 finally {
     Remove-Item -Recurse -Force $folder -ErrorAction SilentlyContinue
