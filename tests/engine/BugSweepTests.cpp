@@ -693,6 +693,28 @@ namespace
             return blocks;
         }
 
+        // A stop Tracktion makes by itself reaches EditSync only through its
+        // gate's timer, which looks every 50 ms once no blocks have come for
+        // 100 ms (gotchas.md): runs the message loop until the gate has let
+        // the waiting changes in, at most 2 s. A fixed wait of 20 ms failed
+        // once, in a fresh clone's full run, though 80 runs of the case alone
+        // never needed more (step 11, part 4); when it does, it says so.
+        void letGateLook()
+        {
+            const auto start = std::chrono::steady_clock::now();
+            bool waited = false;
+
+            while (sync.changesWaiting() && std::chrono::steady_clock::now() - start < std::chrono::seconds (2))
+            {
+                waited = true;
+                runMessages (5);
+            }
+
+            if (waited)
+                MESSAGE ("the gate let the waiting change in " << std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - start).count()
+                                                               << " ms after the fixed wait");
+        }
+
         // A while later, nothing left on.
         void checkAllEnded()
         {
@@ -777,6 +799,7 @@ TEST_CASE ("review 2: after the device has played no blocks for a while, a stop,
         devices.dispatchPendingUpdates();
         runMessages (20);
         CHECK (s.bus.isPlaying() == false);
+        s.letGateLook();
         CHECK_FALSE (s.sync.changesWaiting());
         checkEditMatches (s.sync, s.bus);
     }
@@ -793,6 +816,7 @@ TEST_CASE ("review 2: after the device has played no blocks for a while, a stop,
         runMessages (50);
         REQUIRE (devices.deviceManager.getCurrentAudioDevice() != nullptr);
         CHECK (s.bus.isPlaying() == false);
+        s.letGateLook();
         CHECK_FALSE (s.sync.changesWaiting());
         checkEditMatches (s.sync, s.bus);
     }
