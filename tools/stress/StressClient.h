@@ -14,6 +14,15 @@
 // track with the track's drum map, both read from get_project_overview.
 //
 // When it's done, it writes the clip's original text back.
+//
+// With structure, it changes the song's structure instead (Milestone 1, step
+// 11): it moves the clip and mutes its track, in turn. The clip goes to `to`
+// (by default the song's end, free on every track), on `toTrack` if given;
+// its track is muted (unmuted if it was muted); the clip goes back; the
+// track's mute goes back. Moving to the song's end makes the song longer and
+// moving back shorter, so while the whole song loops, playback wraps whenever
+// the playhead is in the part that goes. At the end, whatever the last
+// commands left is put back.
 
 #include "api/Client.h"
 #include "core/notes/Notes.h"
@@ -33,6 +42,9 @@ namespace hocket::stress
         int count = 200;
         double perSecond = 20.0;
         bool vary = false;
+        bool structure = false;     // move the clip and mute its track, rather than rewrite it
+        std::string to;             // where structure moves the clip; empty for the song's end
+        std::string toTrack;        // the track structure moves it to; empty for its own
         std::chrono::milliseconds replyTimeout = std::chrono::seconds (5);
     };
 
@@ -60,15 +72,19 @@ namespace hocket::stress
         std::string error;                 // what stopped the run early, if anything
         int sent = 0;
         int applied = 0;                   // each added a history entry
-        std::vector<std::string> failures; // the first few rewrites that didn't, and why
+        std::vector<std::string> failures; // the first few rewrites or commands that didn't, and why
         std::vector<double> replySeconds;  // how long each answer took
         double seconds = 0.0;              // from the first send to the last answer
         double mostBehind = 0.0;           // the furthest a send started behind schedule, in seconds
-        bool restored = false;             // the clip's original text is back
+        bool restored = false;             // the clip's original text is back; with structure, its place and its track's mute
+        int putBack = 0;                   // with structure, the commands that put them back
+        std::string moves;                 // with structure, where it moved the clip: "to 5.1", "to 7.1 on trk-bass"
+        bool startedMuted = false;         // with structure, the clip's track was muted to start with
     };
 
     // Reads the clip, sends the rewrites on schedule, then writes the original
-    // text back. Call it once connect() has succeeded.
+    // text back; or, with structure, sends the moves and mutes, then puts back
+    // what they left. Call it once connect() has succeeded.
     Report run (api::Client& client, const Options& options);
 
     // A few lines for a person: rates, answer times, failures, and whether the clip is restored.

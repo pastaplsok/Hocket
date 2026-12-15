@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <functional>
 #include <map>
 #include <optional>
 #include <sstream>
@@ -111,19 +112,28 @@ namespace
         return rest->substr (0, rest->find (' '));
     }
 
-    // The track's drum map, from its line in the overview's track list:
-    // "- trk-drums \"Drums\" (drums; ...), devices: ..., drum map: standard, rim=37".
-    // No map (nullopt inside) for a track whose line has none, as a midi
-    // track's hasn't; nullopt if the track's line isn't there, or its map
-    // can't be read.
-    std::optional<std::optional<notes::DrumMap>> drumMapIn (const std::string& overview, const std::string& trackId)
+    // The track's line in the overview's track list, after its ID:
+    // "\"Drums\" (drums; volume 0dB, pan C, muted), devices: ..., drum map: standard, rim=37".
+    std::optional<std::string> trackLine (const std::string& overview, const std::string& trackId)
     {
         // Only the track list: the kits' lines after it also start with "- ".
         const auto list = overview.find ("\nTracks, in display order:\n");
-        const auto listEnd = overview.find ("\n\n", list + 1);
-        const auto line = restOfLine (overview.substr (0, listEnd), "\n- " + trackId + " ", list);
 
-        if (list == std::string::npos || ! line)
+        if (list == std::string::npos)
+            return {};
+
+        const auto listEnd = overview.find ("\n\n", list + 1);
+        return restOfLine (overview.substr (0, listEnd), "\n- " + trackId + " ", list);
+    }
+
+    // The track's drum map, from its line in the overview. No map (nullopt
+    // inside) for a track whose line has none, as a midi track's hasn't;
+    // nullopt if the track's line isn't there, or its map can't be read.
+    std::optional<std::optional<notes::DrumMap>> drumMapIn (const std::string& overview, const std::string& trackId)
+    {
+        const auto line = trackLine (overview, trackId);
+
+        if (! line)
             return {};
 
         // The track's name comes earlier on the line, so the last one is the map.
@@ -137,6 +147,203 @@ namespace
             return std::optional<notes::DrumMap> (std::move (*map));
 
         return {};
+    }
+
+    // Whether the track is muted, from its line in the overview: "(drums; volume 0dB, pan C, muted), devices: ".
+    // The track's name comes first on the line and could hold anything, but
+    // "), devices: " can't be in what follows it (IDs, kit names, which are
+    // folder names, and drum names), so the last one ends the mix settings.
+    std::optional<bool> mutedIn (const std::string& overview, const std::string& trackId)
+    {
+        const auto line = trackLine (overview, trackId);
+
+        if (! line)
+            return {};
+
+        const auto devices = line->rfind ("), devices: ");
+        const auto volume = devices == std::string::npos ? std::string::npos : line->rfind ("; volume ", devices);
+
+        if (volume == std::string::npos)
+            return {};
+
+        return line->substr (volume, devices - volume).find (", muted") != std::string::npos;
+    }
+
+    // The song's end, from the overview's first line: "The song is 4 bars long, from 1.1 to 5.1.".
+    std::optional<std::string> songEndIn (const std::string& overview)
+    {
+        const auto rest = restOfLine (overview, " long, from ");
+        const auto to = rest ? rest->find (" to ") : std::string::npos;
+
+        if (to == std::string::npos || ! rest->ends_with ("."))
+            return {};
+
+        return rest->substr (to + 4, rest->size() - to - 5);
+    }
+
+    // The clip's start, from read_clip's first block: "...\nfrom 3.1 to 4.1 (@length 1bar), ...".
+    std::optional<std::string> startIn (const std::string& details)
+    {
+        const auto rest = restOfLine (details, "\nfrom ");
+        const auto to = rest ? rest->find (" to ") : std::string::npos;
+
+        if (to == std::string::npos || to == 0)
+            return {};
+
+        return rest->substr (0, to);
+    }
+
+    struct Call
+    {
+        std::string tool;
+        Json arguments;
+        std::string label; // for a failure: "rewrite 3", "command 3, move_clip"
+    };
+
+    // Sends options.count calls at options.perSecond, call (i) making each, and
+    // records in the report how each was answered.
+    void sendPaced (api::Client& client, const Options& options, Report& report, std::string_view what, const std::function<Call (int)>& call)
+    {
+        const auto interval = std::chrono::duration<double> (1.0 / options.perSecond);
+        const auto start = Clock::now();
+        auto lastAnswer = start;
+
+        for (int i = 0; i < options.count; ++i)
+        {
+            const auto due = start + std::chrono::duration_cast<Clock::duration> (i * interval);
+            std::this_thread::sleep_until (due);
+
+            const auto sentAt = Clock::now();
+            report.mostBehind = std::max (report.mostBehind, secondsBetween (due, sentAt));
+
+            const auto next = call (i);
+            const auto result = callTool (client, next.tool, next.arguments, options.replyTimeout);
+
+            lastAnswer = Clock::now();
+            ++report.sent;
+            report.replySeconds.push_back (secondsBetween (sentAt, lastAnswer));
+
+            // A change's result names its history entry: "#12 wrote clip ...".
+            if (result.ok && result.blocks.front().starts_with ("#"))
+                ++report.applied;
+            else if (report.failures.size() < maxFailuresKept)
+                report.failures.push_back (next.label + ": " + firstLine (result.blocks.front()));
+
+            if (! client.isOpen())
+            {
+                report.error = "Hocket closed the connection after " + std::to_string (report.sent) + " " + std::string (what);
+                break;
+            }
+        }
+
+        report.seconds = secondsBetween (start, lastAnswer);
+    }
+
+    // Where the clip is, and whether its own track (where it started) is muted.
+    struct Place
+    {
+        std::string track;
+        std::string start;
+        bool muted = false;
+
+        bool operator== (const Place&) const = default;
+    };
+
+    // The clip's place now, from read_clip and the overview, with whether
+    // ownTrack is muted (the clip's track now, if empty), and the song's end
+    // if asked for; nullopt, with the error, if they can't be read.
+    std::optional<Place> placeOf (api::Client& client, const Options& options, std::string& error, const std::string& ownTrack = {},
+                                  std::string* songEnd = nullptr)
+    {
+        const auto read = callTool (client, "read_clip", { { "clip_id", options.clipId } }, options.replyTimeout);
+
+        if (! read.ok)
+        {
+            error = "couldn't read clip " + options.clipId + ": " + read.blocks.front();
+            return {};
+        }
+
+        const auto overview = callTool (client, "get_project_overview", Json::object(), options.replyTimeout);
+        const auto track = trackIn (read.blocks.front());
+        const auto start = startIn (read.blocks.front());
+        const auto mutedTrack = ownTrack.empty() ? track.value_or (std::string()) : ownTrack;
+        const auto muted = overview.ok && ! mutedTrack.empty() ? mutedIn (overview.blocks.front(), mutedTrack) : std::nullopt;
+        const auto end = overview.ok ? songEndIn (overview.blocks.front()) : std::nullopt;
+
+        if (! track || ! start)
+            error = "couldn't read clip " + options.clipId + "'s track and start from read_clip's first block: " + firstLine (read.blocks.front());
+        else if (! muted)
+            error = "couldn't read whether track " + mutedTrack + " is muted from get_project_overview: " + firstLine (overview.blocks.front());
+        else if (songEnd != nullptr && ! end)
+            error = "couldn't read the song's end from get_project_overview: " + firstLine (overview.blocks.front());
+        else
+        {
+            if (songEnd != nullptr)
+                *songEnd = *end;
+
+            return Place { *track, *start, *muted };
+        }
+
+        return {};
+    }
+
+    // The clip moved to --to and back, its track muted and put back, in turn (SPEC §3.3's structural changes).
+    Report runStructure (api::Client& client, const Options& options)
+    {
+        Report report;
+        std::string songEnd;
+        const auto original = placeOf (client, options, report.error, {}, &songEnd);
+
+        if (! original)
+            return report;
+
+        const auto to = options.to.empty() ? songEnd : options.to;
+        report.moves = "to " + to + (options.toTrack.empty() ? std::string() : " on " + options.toTrack);
+        report.startedMuted = original->muted;
+
+        const auto move = [&options] (const std::string& start, const std::string& track)
+        {
+            auto arguments = Json { { "clip_id", options.clipId }, { "start", start } };
+
+            if (! track.empty())
+                arguments["track_id"] = track;
+
+            return arguments;
+        };
+
+        const auto mute = [&original] (bool muted) { return Json { { "track_id", original->track }, { "mute", muted } }; };
+
+        // Never a command that changes nothing: the track is muted if it wasn't, and unmuted if it was.
+        sendPaced (client, options, report, "commands", [&] (int i)
+        {
+            const auto label = "command " + std::to_string (i + 1) + ", ";
+
+            switch (i % 4)
+            {
+                case 0: return Call { "move_clip", move (to, options.toTrack), label + "move_clip" };
+                case 1: return Call { "set_track", mute (! original->muted), label + "set_track" };
+                case 2: return Call { "move_clip", move (original->start, original->track), label + "move_clip" };
+                default: return Call { "set_track", mute (original->muted), label + "set_track" };
+            }
+        });
+
+        if (! client.isOpen())
+            return report;
+
+        // What the last commands left, or any that weren't applied, put back.
+        std::string error;
+
+        if (const auto now = placeOf (client, options, error, original->track))
+        {
+            if (now->track != original->track || now->start != original->start)
+                report.putBack += callTool (client, "move_clip", move (original->start, original->track), options.replyTimeout).ok ? 1 : 0;
+
+            if (now->muted != original->muted)
+                report.putBack += callTool (client, "set_track", mute (original->muted), options.replyTimeout).ok ? 1 : 0;
+        }
+
+        report.restored = placeOf (client, options, error, original->track) == original;
+        return report;
     }
 
     double percentile (std::vector<double> values, double fraction)
@@ -263,6 +470,9 @@ std::optional<notes::DrumMap> drumMapFromText (std::string_view text)
 
 Report run (api::Client& client, const Options& options)
 {
+    if (options.structure)
+        return runStructure (client, options);
+
     Report report;
     const auto read = callTool (client, "read_clip", { { "clip_id", options.clipId } }, options.replyTimeout);
 
@@ -303,39 +513,13 @@ Report run (api::Client& client, const Options& options)
         return report;
     }
 
-    const auto interval = std::chrono::duration<double> (1.0 / options.perSecond);
-    const auto start = Clock::now();
-    auto lastAnswer = start;
-
-    for (int i = 0; i < options.count; ++i)
-    {
-        const auto due = start + std::chrono::duration_cast<Clock::duration> (i * interval);
-        std::this_thread::sleep_until (due);
-
-        const auto sentAt = Clock::now();
-        report.mostBehind = std::max (report.mostBehind, secondsBetween (due, sentAt));
-
-        const auto text = rewriteText (*original.clip, i, options.count, options.vary, *meter, map);
-        const auto result = callTool (client, "write_clip", { { "clip_id", options.clipId }, { "notes", text } }, options.replyTimeout);
-
-        lastAnswer = Clock::now();
-        ++report.sent;
-        report.replySeconds.push_back (secondsBetween (sentAt, lastAnswer));
-
-        // A change's result names its history entry: "#12 wrote clip ...".
-        if (result.ok && result.blocks.front().starts_with ("#"))
-            ++report.applied;
-        else if (report.failures.size() < maxFailuresKept)
-            report.failures.push_back ("rewrite " + std::to_string (i + 1) + ": " + firstLine (result.blocks.front()));
-
-        if (! client.isOpen())
-        {
-            report.error = "Hocket closed the connection after " + std::to_string (report.sent) + " rewrites";
-            break;
-        }
-    }
-
-    report.seconds = secondsBetween (start, lastAnswer);
+    sendPaced (client, options, report, "rewrites",
+               [&] (int i)
+               {
+                   return Call { "write_clip",
+                                 { { "clip_id", options.clipId }, { "notes", rewriteText (*original.clip, i, options.count, options.vary, *meter, map) } },
+                                 "rewrite " + std::to_string (i + 1) };
+               });
 
     if (client.isOpen())
         report.restored = callTool (client, "write_clip", { { "clip_id", options.clipId }, { "notes", originalText } }, options.replyTimeout).ok;
@@ -352,7 +536,13 @@ std::string summary (const Report& report, const Options& options)
     if (! report.error.empty() && report.sent == 0)
         return report.error + "\n";
 
-    text << "Rewrote " << options.clipId << " " << report.sent << " times in " << report.seconds << " s (" << options.perSecond << " a second asked for).\n";
+    const auto* what = options.structure ? "command" : "rewrite";
+
+    if (options.structure)
+        text << "Moved " << options.clipId << " " << report.moves << " and back, and " << (report.startedMuted ? "unmuted and muted" : "muted and unmuted")
+             << " its track, " << report.sent << " commands in " << report.seconds << " s (" << options.perSecond << " a second asked for).\n";
+    else
+        text << "Rewrote " << options.clipId << " " << report.sent << " times in " << report.seconds << " s (" << options.perSecond << " a second asked for).\n";
 
     if (report.applied == report.sent)
         text << "All " << report.applied << " were applied, each a history entry.\n";
@@ -368,14 +558,21 @@ std::string summary (const Report& report, const Options& options)
 
     // A send is late when the answer to the one before took longer than the interval.
     if (report.mostBehind < 0.5 / options.perSecond)
-        text << "Every rewrite went out on schedule (" << report.mostBehind * 1000.0 << " ms behind at most).\n";
+        text << "Every " << what << " went out on schedule (" << report.mostBehind * 1000.0 << " ms behind at most).\n";
     else
-        text << "Some rewrites went out late, waiting for answers to the ones before: up to " << report.mostBehind * 1000.0 << " ms behind schedule.\n";
+        text << "Some " << what << "s went out late, waiting for answers to the ones before: up to " << report.mostBehind * 1000.0 << " ms behind schedule.\n";
 
     if (! report.error.empty())
         text << "Stopped early: " << report.error << ".\n";
 
-    text << (report.restored ? "The clip is back as it was (one more history entry).\n" : "The clip couldn't be put back as it was.\n");
+    if (! options.structure)
+        text << (report.restored ? "The clip is back as it was (one more history entry).\n" : "The clip couldn't be put back as it was.\n");
+    else if (! report.restored)
+        text << "The clip and its track couldn't be put back as they were.\n";
+    else if (report.putBack == 0)
+        text << "The clip and its track are as they were.\n";
+    else
+        text << "The clip and its track are as they were (" << report.putBack << " more history " << (report.putBack == 1 ? "entry" : "entries") << ").\n";
     return text.str();
 }
 }

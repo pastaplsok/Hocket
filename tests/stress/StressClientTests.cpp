@@ -386,3 +386,186 @@ TEST_CASE ("step 11: hocket-stress reads each drum map the overview shows, and a
         CHECK (run.after == run.before);
     }
 }
+
+//==============================================================================
+// Step 11, part 2: --structure, a clip moved and its track muted, in turn.
+
+namespace
+{
+    // The overview's track list: every track's mix, devices and map, and every clip's place.
+    std::string trackList (api::Client& client)
+    {
+        const auto overview = callText (client, "get_project_overview", Json::object());
+        const auto start = overview.find ("Tracks, in display order:");
+        REQUIRE (start != std::string::npos);
+        return overview.substr (start, overview.find ("\n\n", start) - start);
+    }
+
+    // The history's entries, newest first, without the line before them.
+    std::vector<std::string> entries (api::Client& client)
+    {
+        const auto history = callText (client, "history", { { "limit", 100 } });
+        std::vector<std::string> lines;
+
+        for (std::size_t start = 0; start < history.size();)
+        {
+            const auto end = std::min (history.find ('\n', start), history.size());
+
+            if (history[start] == '#')
+                lines.push_back (history.substr (start, end - start));
+
+            start = end + 1;
+        }
+
+        return lines;
+    }
+
+    stress::Options structure (int count, std::string to = {}, std::string toTrack = {})
+    {
+        stress::Options options;
+        options.clipId = "clp-fill";
+        options.structure = true;
+        options.count = count;
+        options.perSecond = 100.0;
+        options.to = std::move (to);
+        options.toTrack = std::move (toTrack);
+        return options;
+    }
+}
+
+TEST_CASE ("step 11: --structure moves the clip to the song's end and back, muting and unmuting its track in turn")
+{
+    testing::TemporaryFolder folder { testing::unicodeName };
+    const auto tokenFile = folder.path / pathFromUtf8 ("api.json");
+    testing::FakeHocket hocket (tokenFile, testPort, drumProject());
+
+    api::Client client;
+    REQUIRE (stress::connect (client, tokenFile, "stress test", "stress-session") == "");
+    const auto before = trackList (client);
+
+    // The bass ends the song at 5.1; clp-fill is at 3.1 on trk-drums.
+    const auto options = structure (8);
+    const auto report = stress::run (client, options);
+
+    CHECK (report.error == "");
+    CHECK (report.sent == 8);
+    CHECK (report.applied == 8);
+    CHECK (report.failures.empty());
+    CHECK (report.replySeconds.size() == 8);
+    CHECK (report.putBack == 0);
+    CHECK (report.restored);
+    CHECK (report.seconds >= 0.07);
+
+    CHECK (trackList (client) == before);
+    CHECK (entries (client)
+           == std::vector<std::string> { "#8 you: unmuted trk-drums", "#7 you: moved clp-fill to 3.1", "#6 you: muted trk-drums", "#5 you: moved clp-fill to 5.1",
+                                         "#4 you: unmuted trk-drums", "#3 you: moved clp-fill to 3.1", "#2 you: muted trk-drums", "#1 you: moved clp-fill to 5.1" });
+
+    const auto text = stress::summary (report, options);
+    CHECK (contains (text, "Moved clp-fill to 5.1 and back, and muted and unmuted its track, 8 commands in "));
+    CHECK (contains (text, "All 8 were applied, each a history entry."));
+    // At 100 a second, whether each went out on time depends on Windows' coarse sleeps.
+    CHECK ((contains (text, "Every command went out on schedule") || contains (text, "Some commands went out late")));
+    CHECK (contains (text, "The clip and its track are as they were.\n"));
+}
+
+TEST_CASE ("step 11: --structure moves the clip to --to on --to-track, and puts back what a count that isn't a multiple of 4 leaves")
+{
+    testing::TemporaryFolder folder { testing::unicodeName };
+    const auto tokenFile = folder.path / pathFromUtf8 ("api.json");
+    testing::FakeHocket hocket (tokenFile, testPort, drumProject());
+
+    api::Client client;
+    REQUIRE (stress::connect (client, tokenFile, "stress test", "stress-session") == "");
+    const auto before = trackList (client);
+
+    // The sixth command leaves the clip on the bass track at 7.1, and the drums muted.
+    const auto options = structure (6, "7.1", "trk-bass");
+    const auto report = stress::run (client, options);
+
+    CHECK (report.error == "");
+    CHECK (report.applied == 6);
+    CHECK (report.putBack == 2);
+    CHECK (report.restored);
+    CHECK (trackList (client) == before);
+
+    const auto history = entries (client);
+    REQUIRE (history.size() == 8);
+    CHECK (history[0].starts_with ("#8 you: unmuted trk-drums"));
+    CHECK (history[1] == "#7 you: moved clp-fill to 3.1 on trk-drums");
+    CHECK (history[3] == "#5 you: moved clp-fill to 7.1 on trk-bass");
+
+    const auto text = stress::summary (report, options);
+    CHECK (contains (text, "Moved clp-fill to 7.1 on trk-bass and back, and muted and unmuted its track, 6 commands in "));
+    CHECK (contains (text, "The clip and its track are as they were (2 more history entries).\n"));
+}
+
+TEST_CASE ("step 11: --structure on a muted track unmutes it and mutes it again, so every command changes something")
+{
+    testing::TemporaryFolder folder { testing::unicodeName };
+    const auto tokenFile = folder.path / pathFromUtf8 ("api.json");
+    testing::FakeHocket hocket (tokenFile, testPort, drumProject());
+
+    api::Client client;
+    REQUIRE (stress::connect (client, tokenFile, "stress test", "stress-session") == "");
+    callText (client, "set_track", { { "track_id", "trk-drums" }, { "mute", true } });
+    const auto before = trackList (client);
+    REQUIRE (contains (before, "(drums; volume 0dB, pan C, muted)"));
+
+    const auto options = structure (3);
+    const auto report = stress::run (client, options);
+
+    CHECK (report.applied == 3);
+    CHECK (report.putBack == 1);
+    CHECK (report.restored);
+    CHECK (trackList (client) == before);
+
+    const auto history = entries (client);
+    REQUIRE (history.size() >= 2);
+    CHECK (history[0] == "#5 you: muted trk-drums");
+    CHECK (history[2] == "#3 you: unmuted trk-drums");
+}
+
+TEST_CASE ("step 11: --structure reports a refused command and goes on")
+{
+    testing::TemporaryFolder folder { testing::unicodeName };
+    const auto tokenFile = folder.path / pathFromUtf8 ("api.json");
+    testing::FakeHocket hocket (tokenFile, testPort, drumProject());
+
+    api::Client client;
+    REQUIRE (stress::connect (client, tokenFile, "stress test", "stress-session") == "");
+    const auto before = trackList (client);
+
+    // clp-beat-2 is at 2.1, so clp-fill can't go there; moving it back then changes nothing.
+    const auto options = structure (4, "2.1");
+    const auto report = stress::run (client, options);
+
+    CHECK (report.error == "");
+    CHECK (report.sent == 4);
+    CHECK (report.applied == 2);
+    REQUIRE (report.failures.size() == 2);
+    CHECK (report.failures[0].starts_with ("command 1, move_clip: "));
+    CHECK_MESSAGE (contains (report.failures[0], "overlapping clip 'clp-beat-2'"), report.failures[0]);
+    CHECK (report.failures[1].starts_with ("command 3, move_clip: "));
+    CHECK (report.restored);
+    CHECK (trackList (client) == before);
+
+    const auto text = stress::summary (report, options);
+    CHECK (contains (text, "2 of 4 were applied. The first that weren't:\n  command 1, move_clip: "));
+}
+
+TEST_CASE ("step 11: --structure says what's wrong when it can't start")
+{
+    testing::TemporaryFolder folder { testing::unicodeName };
+    const auto tokenFile = folder.path / pathFromUtf8 ("api.json");
+    testing::FakeHocket hocket (tokenFile, testPort, drumProject());
+
+    api::Client client;
+    REQUIRE (stress::connect (client, tokenFile, "stress test", "stress-session") == "");
+
+    auto options = structure (4);
+    options.clipId = "clp-nope";
+    const auto report = stress::run (client, options);
+    CHECK (report.sent == 0);
+    CHECK (contains (report.error, "couldn't read clip clp-nope: "));
+}
