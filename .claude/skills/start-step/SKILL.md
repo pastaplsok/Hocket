@@ -17,7 +17,7 @@ Give Lee a plan with:
 - **The build order**, in parts that each end in a commit.
 - **Lee's decisions:** anything that changes the file format, a SPEC.md decision, what the tools offer, or how Hocket sounds or behaves for the person using it. Give your recommendation with each.
 - **Your own choices**, briefly, so Lee can overrule one.
-- **Which parts are risky.** Risky means the audio thread (code on it or feeding it), saving and files, the file format, and the API and tools. Everything else is routine.
+- **Which parts are risky.** Risky means the audio thread (code on it or feeding it), saving and files, the file format, and the API and its MCP tools. Everything else is routine, test clients of the API like `hocket-stress` and the acceptance scripts included.
 
 Write the plan into PROGRESS.md as proposed, commit and push it, then stop for Lee's answer.
 
