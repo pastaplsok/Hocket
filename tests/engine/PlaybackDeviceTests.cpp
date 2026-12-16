@@ -285,20 +285,30 @@ TEST_CASE ("--play opens a device named without loading the one used last time, 
 
     REQUIRE (starting.error.empty());
     CHECK (starting.description == "Windows Audio: ASUS Output");
+    CHECK (starting.driver == "Windows Audio");
+    CHECK (starting.device == "ASUS Output");
+    CHECK (starting.sampleRate == 44100.0); // the saved rate and size, asked of it
+    CHECK (starting.bufferSize == 512);
+
+    // The setup for Tracktion: the saved one, on the named driver, with no device in it.
     REQUIRE (starting.setup != nullptr);
     CHECK (starting.setup->getStringAttribute ("deviceType") == "Windows Audio");
-    CHECK (starting.setup->getStringAttribute ("audioOutputDeviceName") == "ASUS Output");
+    CHECK (starting.setup->getStringAttribute ("audioOutputDeviceName").isEmpty());
     CHECK (starting.setup->getChildByName ("MIDIINPUT") != nullptr); // the rest of the saved setup is kept
     CHECK (drivers.asio.createdDevices.empty());
     CHECK (drivers.windows.createdDevices.empty()); // deciding opens nothing
 
-    // Tracktion's device manager opens it as it opens a saved setup, and openDevice keeps it.
+    // Tracktion's device manager, given it, opens nothing; then the device named is opened, once.
     CHECK (drivers.devices.initialise (0, 2, starting.setup.get(), true).isEmpty());
+    CHECK (drivers.devices.getCurrentAudioDevice() == nullptr);
+    CHECK (drivers.windows.createdDevices.empty());
+    CHECK (engine::openStartingDevice (drivers.devices, starting).empty());
     REQUIRE (drivers.devices.getCurrentAudioDevice() != nullptr);
     CHECK (drivers.devices.getCurrentAudioDevice()->getName() == "ASUS Output");
     CHECK (pick (drivers.devices, "Windows Audio", "ASUS Output").empty());
     CHECK (drivers.asio.createdDevices.empty());
     CHECK (drivers.windows.createdDevices == std::vector<juce::String> { "ASUS Output" });
+    CHECK (drivers.windows.openedDevices == std::vector<juce::String> { "ASUS Output" });
 }
 
 TEST_CASE ("--play's old way, the saved setup opened before switching to the device named, loads the saved device first")
@@ -338,6 +348,29 @@ TEST_CASE ("--play names a device by its driver alone, or by its name alone, as 
     CHECK (engine::startingDevice (drivers.devices, { "ASIO", "FL Studio ASIO" }, nullptr).description == "ASIO: FL Studio ASIO");
     CHECK (drivers.asio.createdDevices.empty());
     CHECK (drivers.windows.createdDevices.empty());
+}
+
+TEST_CASE ("--play's device named that fails to open gives its error, and no other device is made")
+{
+    // Initialised as Tracktion would, a failed device would bring its
+    // driver's default; opened on its own, it brings nothing.
+    juce::AudioDeviceManager devices;
+    auto& asio = addTestDevices (devices, { { "ASIO4ALL v2" }, { "FL Studio ASIO", 0, { 44100.0 }, { 256 }, true, "Device didn't start correctly" } }, "ASIO");
+    const auto saved = savedSetup ("ASIO", "ASIO4ALL v2");
+
+    const auto starting = engine::startingDevice (devices, { "ASIO", "FL Studio ASIO" }, saved.get());
+    REQUIRE (starting.error.empty());
+    CHECK (devices.initialise (0, 2, starting.setup.get(), true).isEmpty());
+
+    const auto error = engine::openStartingDevice (devices, starting);
+    CHECK (error.starts_with ("couldn't open ASIO device 'FL Studio ASIO': Device didn't start correctly."));
+    CHECK (asio.createdDevices == std::vector<juce::String> { "FL Studio ASIO" });
+    CHECK (asio.openedDevices.empty());
+    CHECK (devices.getCurrentAudioDevice() == nullptr);
+
+    // With none named, there's nothing for it to open.
+    CHECK (engine::openStartingDevice (devices, engine::startingDevice (devices, {}, saved.get())).empty());
+    CHECK (asio.createdDevices.size() == 1);
 }
 
 TEST_CASE ("--play refuses a device named that isn't there before it opens anything")

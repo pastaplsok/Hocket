@@ -246,7 +246,7 @@ TEST_CASE ("--play makes a working device named once, opens it once, and says so
     CHECK_FALSE (started.midiOpened);
 }
 
-TEST_CASE ("--play's device named that fails to open: its error, nothing else made, and Settings.xml as it was" * doctest::should_fail()) // the cold review's finding 2
+TEST_CASE ("--play's device named that fails to open: its error, nothing else made, and Settings.xml as it was")
 {
     // An ASIO driver whose device is missing: the fallback to the driver's
     // default would load ASIO4ALL, another driver.

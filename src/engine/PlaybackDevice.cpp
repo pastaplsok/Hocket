@@ -388,20 +388,64 @@ StartingDevice startingDevice (juce::AudioDeviceManager& devices, const DeviceCh
         return starting;
     }
 
-    // The saved setup with the device named put in, so what else it keeps
-    // (MIDI inputs, say) stays, the saved rate and size among it: the device
-    // named is asked for them, as --play asked a device it switched to before
-    // (the cold review's finding 1). Only the old device's channels go.
+    starting.driver = named.type->getTypeName();
+    starting.device = named.device;
+    starting.description = starting.driver.toStdString() + ": " + starting.device.toStdString();
+
+    // The saved rate and size, asked of the device named: kept as they were,
+    // if it's the saved device, or the nearest it offers.
+    if (saved != nullptr)
+    {
+        starting.sampleRate = saved->getDoubleAttribute ("audioDeviceRate");
+        starting.bufferSize = saved->getIntAttribute ("audioDeviceBufferSize");
+    }
+
+    // The saved setup with no device in it, on the named driver, so what else
+    // it keeps (MIDI inputs, say) stays, and Tracktion, given it, opens nothing.
     starting.setup = saved != nullptr ? std::make_unique<juce::XmlElement> (*saved) : std::make_unique<juce::XmlElement> ("DEVICESETUP");
 
-    for (const auto* attribute : { "audioDeviceName", "audioDeviceInChans", "audioDeviceOutChans" })
+    for (const auto* attribute : { "audioDeviceName", "audioDeviceRate", "audioDeviceBufferSize", "audioDeviceInChans", "audioDeviceOutChans" })
         starting.setup->removeAttribute (attribute);
 
-    starting.setup->setAttribute ("deviceType", named.type->getTypeName());
-    starting.setup->setAttribute ("audioOutputDeviceName", named.device);
+    starting.setup->setAttribute ("deviceType", starting.driver);
+    starting.setup->setAttribute ("audioOutputDeviceName", juce::String());
     starting.setup->setAttribute ("audioInputDeviceName", juce::String());
-    starting.description = named.type->getTypeName().toStdString() + ": " + named.device.toStdString();
     return starting;
+}
+
+std::string openStartingDevice (juce::AudioDeviceManager& devices, const StartingDevice& starting)
+{
+    if (starting.device.isEmpty())
+        return {};
+
+    auto* type = [&]() -> juce::AudioIODeviceType*
+    {
+        for (auto* candidate : devices.getAvailableDeviceTypes())
+            if (candidate->getTypeName() == starting.driver)
+                return candidate;
+
+        return nullptr;
+    }();
+
+    // The setup it was initialised with put the device manager on this driver.
+    if (type == nullptr || devices.getCurrentAudioDeviceType() != starting.driver)
+        return "couldn't open " + starting.driver.toStdString() + " device '" + starting.device.toStdString()
+             + "': the device manager isn't on its driver. This is a bug in Hocket.";
+
+    // setAudioDeviceSetup makes and opens this device only: unlike the device
+    // manager's initialise, it has no fallback to the driver's default.
+    auto setup = devices.getAudioDeviceSetup();
+    setup.outputDeviceName = starting.device;
+    setup.inputDeviceName = {};
+    setup.sampleRate = starting.sampleRate;
+    setup.bufferSize = starting.bufferSize;
+    setup.useDefaultInputChannels = true;
+    setup.useDefaultOutputChannels = true;
+
+    if (const auto error = devices.setAudioDeviceSetup (setup, true); error.isNotEmpty())
+        return couldNotOpen (*type, starting.device, error);
+
+    return {};
 }
 
 std::string noDeviceOpened (juce::AudioDeviceManager& devices)

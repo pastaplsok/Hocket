@@ -46,11 +46,23 @@ std::string openPlayDevice (tracktion::Engine& engine, PlayStorage& storage, con
         return starting.error;
 
     say ("Opening " + starting.description + " ...");
+
+    // With a device named, Tracktion initialises on its driver with no device,
+    // which it would save, so its saves of the setup are held until the device
+    // named is open; if it doesn't open, they stay held, and Settings.xml
+    // keeps what it had. Without one, Tracktion opens the saved setup (or the
+    // default), as before.
+    const auto named = starting.device.isNotEmpty();
     storage.startingSetup = std::move (starting.setup);
+    storage.holdingDeviceSetup = named;
     engine.getDeviceManager().initialise (0, tracktion::DeviceManager::defaultNumChannelsToOpen);
 
-    // Then the rate and size asked for; and a device named that didn't open
-    // above (Tracktion opens the default instead) is tried again, for its error.
+    if (const auto error = openStartingDevice (devices, starting); ! error.empty())
+        return error;
+
+    storage.holdingDeviceSetup = false;
+
+    // Then the rate and size asked for by --sample-rate and --buffer-size.
     return openDevice (devices, choice);
 }
 }
