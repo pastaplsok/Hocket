@@ -26,8 +26,8 @@ namespace
     class TestDevice final : public juce::AudioIODevice
     {
     public:
-        TestDevice (const Offered& offeredAs, std::vector<juce::String>& deletedNames)
-            : AudioIODevice (offeredAs.name, "Test"), offered (offeredAs), deleted (deletedNames)
+        TestDevice (const Offered& offeredAs, const juce::String& typeName, std::vector<juce::String>& deletedNames)
+            : AudioIODevice (offeredAs.name, typeName), offered (offeredAs), deleted (deletedNames)
         {
         }
 
@@ -118,8 +118,8 @@ namespace
     class TestDeviceType final : public juce::AudioIODeviceType
     {
     public:
-        explicit TestDeviceType (std::vector<Offered> devices)
-            : AudioIODeviceType ("Test"), offered (std::move (devices))
+        explicit TestDeviceType (std::vector<Offered> devices, const juce::String& typeName = "Test")
+            : AudioIODeviceType (typeName), offered (std::move (devices))
         {
         }
 
@@ -148,8 +148,13 @@ namespace
         juce::AudioIODevice* createDevice (const juce::String& outputName, const juce::String&) override
         {
             for (const auto& device : offered)
+            {
                 if (device.name == outputName)
-                    return new TestDevice (device, deletedDevices);
+                {
+                    createdDevices.push_back (outputName);
+                    return new TestDevice (device, getTypeName(), deletedDevices);
+                }
+            }
 
             return nullptr;
         }
@@ -162,6 +167,7 @@ namespace
         }
 
         std::vector<juce::String> deletedDevices; // names, in the order they went
+        std::vector<juce::String> createdDevices; // names, in the order they were made: a real ASIO driver loads then
 
     private:
         std::vector<Offered> offered;
@@ -169,9 +175,9 @@ namespace
 
     // Only test devices: with a device type of its own, the manager never
     // creates the real ones (WASAPI, ASIO).
-    TestDeviceType& addTestDevices (juce::AudioDeviceManager& devices, std::vector<Offered> offered)
+    TestDeviceType& addTestDevices (juce::AudioDeviceManager& devices, std::vector<Offered> offered, const juce::String& typeName = "Test")
     {
-        auto type = std::make_unique<TestDeviceType> (std::move (offered));
+        auto type = std::make_unique<TestDeviceType> (std::move (offered), typeName);
         auto& added = *type;
         devices.addAudioDeviceType (std::move (type));
         return added;
@@ -191,6 +197,29 @@ namespace
 
         return sizes;
     }
+
+    // A saved setup as Tracktion keeps it (JUCE's createStateXml), with a MIDI
+    // input, which opening another device keeps.
+    std::unique_ptr<juce::XmlElement> savedSetup (const juce::String& type, const juce::String& device)
+    {
+        auto xml = std::make_unique<juce::XmlElement> ("DEVICESETUP");
+        xml->setAttribute ("deviceType", type);
+        xml->setAttribute ("audioOutputDeviceName", device);
+        xml->setAttribute ("audioInputDeviceName", "");
+        xml->setAttribute ("audioDeviceRate", 44100.0);
+        xml->setAttribute ("audioDeviceBufferSize", 512);
+        xml->createNewChildElement ("MIDIINPUT")->setAttribute ("name", "Piano");
+        return xml;
+    }
+
+    // As on Lee's laptop in step 11: FL Studio ASIO saved, the ASUS output named.
+    struct TwoDrivers
+    {
+        juce::AudioDeviceManager devices;
+        TestDeviceType& asio = addTestDevices (devices, { { "FL Studio ASIO" } }, "ASIO");
+        TestDeviceType& windows = addTestDevices (devices, { { "Speakers" }, { "ASUS Output" } }, "Windows Audio");
+        std::unique_ptr<juce::XmlElement> saved = savedSetup ("ASIO", "FL Studio ASIO");
+    };
 
     // Takes longer than its block, every time.
     struct SlowCallback final : juce::AudioIODeviceCallback
@@ -417,6 +446,84 @@ TEST_CASE ("when no device opens by itself, the driver's outputs are listed with
 
     // Nor is there one to set the sample rate of.
     CHECK (pick (devices, "", "", 48000) == expected);
+}
+
+TEST_CASE ("--play opens a device named without loading the one used last time, which can hang")
+{
+    // FL Studio ASIO without the Magni hung --play's start, before it got to
+    // the ASUS output it was asked for (step 11, after the demo song).
+    TwoDrivers drivers;
+    auto starting = engine::startingDevice (drivers.devices, { "Windows Audio", "ASUS Output" }, drivers.saved.get());
+
+    REQUIRE (starting.error.empty());
+    CHECK (starting.description == "Windows Audio: ASUS Output");
+    REQUIRE (starting.setup != nullptr);
+    CHECK (starting.setup->getStringAttribute ("deviceType") == "Windows Audio");
+    CHECK (starting.setup->getStringAttribute ("audioOutputDeviceName") == "ASUS Output");
+    CHECK (starting.setup->getChildByName ("MIDIINPUT") != nullptr); // the rest of the saved setup is kept
+    CHECK (drivers.asio.createdDevices.empty());
+    CHECK (drivers.windows.createdDevices.empty()); // deciding opens nothing
+
+    // Tracktion's device manager opens it as it opens a saved setup, and openDevice keeps it.
+    CHECK (drivers.devices.initialise (0, 2, starting.setup.get(), true).isEmpty());
+    REQUIRE (drivers.devices.getCurrentAudioDevice() != nullptr);
+    CHECK (drivers.devices.getCurrentAudioDevice()->getName() == "ASUS Output");
+    CHECK (pick (drivers.devices, "Windows Audio", "ASUS Output").empty());
+    CHECK (drivers.asio.createdDevices.empty());
+    CHECK (drivers.windows.createdDevices == std::vector<juce::String> { "ASUS Output" });
+}
+
+TEST_CASE ("--play's old way, the saved setup opened before switching to the device named, loads the saved device first")
+{
+    // What the test above guards against, so the fake drivers can tell.
+    TwoDrivers drivers;
+    CHECK (drivers.devices.initialise (0, 2, drivers.saved.get(), true).isEmpty());
+    CHECK (pick (drivers.devices, "Windows Audio", "ASUS Output").empty());
+    CHECK (drivers.asio.createdDevices == std::vector<juce::String> { "FL Studio ASIO" });
+}
+
+TEST_CASE ("--play opens the device used last time when none is named, or else the system's default, and says which")
+{
+    TwoDrivers drivers;
+    const auto starting = engine::startingDevice (drivers.devices, {}, drivers.saved.get());
+    CHECK (starting.error.empty());
+    CHECK (starting.setup == nullptr);
+    CHECK (starting.description == "ASIO: FL Studio ASIO (the device used last time)");
+
+    // A rate or size alone names no device.
+    CHECK (engine::startingDevice (drivers.devices, { {}, {}, 48000, 480 }, drivers.saved.get()).description == "ASIO: FL Studio ASIO (the device used last time)");
+
+    const auto nothingSaved = engine::startingDevice (drivers.devices, {}, nullptr);
+    CHECK (nothingSaved.error.empty());
+    CHECK (nothingSaved.setup == nullptr);
+    CHECK (nothingSaved.description == "the system's default output device");
+
+    CHECK (drivers.asio.createdDevices.empty());
+    CHECK (drivers.windows.createdDevices.empty());
+}
+
+TEST_CASE ("--play names a device by its driver alone, or by its name alone, as openDevice does")
+{
+    TwoDrivers drivers;
+    CHECK (engine::startingDevice (drivers.devices, { "Windows Audio", {} }, drivers.saved.get()).description == "Windows Audio: Speakers");
+    CHECK (engine::startingDevice (drivers.devices, { {}, "ASUS Output" }, drivers.saved.get()).description == "Windows Audio: ASUS Output");
+    CHECK (engine::startingDevice (drivers.devices, { "ASIO", "FL Studio ASIO" }, nullptr).description == "ASIO: FL Studio ASIO");
+    CHECK (drivers.asio.createdDevices.empty());
+    CHECK (drivers.windows.createdDevices.empty());
+}
+
+TEST_CASE ("--play refuses a device named that isn't there before it opens anything")
+{
+    TwoDrivers drivers;
+    const auto missing = engine::startingDevice (drivers.devices, { "Windows Audio", "Magni" }, drivers.saved.get());
+    CHECK (missing.setup == nullptr);
+    CHECK (missing.error.find ("'Magni'") != std::string::npos);
+    CHECK (missing.error.find ("ASUS Output") != std::string::npos); // names what's there
+
+    CHECK_FALSE (engine::startingDevice (drivers.devices, { "CoreAudio", {} }, drivers.saved.get()).error.empty());
+    CHECK_FALSE (engine::startingDevice (drivers.devices, { {}, "Magni" }, drivers.saved.get()).error.empty());
+    CHECK (drivers.asio.createdDevices.empty());
+    CHECK (drivers.windows.createdDevices.empty());
 }
 
 TEST_CASE ("lists of numbers are written with evenly spaced runs as ranges")

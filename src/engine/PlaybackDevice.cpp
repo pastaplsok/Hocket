@@ -157,8 +157,18 @@ namespace
              + choices (type, device);
     }
 
-    // Opens the output device asked for, keeping the sample rate and buffer size if it can.
-    std::string switchDevice (juce::AudioDeviceManager& devices, const std::string& driver, const std::string& device)
+    // The driver and output device asked for, by the names --list-devices
+    // prints, found in the drivers' lists: nothing is opened, and no driver
+    // loaded. With only a driver, its default device; with only a device, the
+    // first driver that lists it.
+    struct Named
+    {
+        juce::AudioIODeviceType* type = nullptr;
+        juce::String device;
+        std::string error;
+    };
+
+    Named findNamed (juce::AudioDeviceManager& devices, const std::string& driver, const std::string& device)
     {
         const auto types = scannedTypes (devices);
         juce::AudioIODeviceType* type = nullptr;
@@ -169,7 +179,7 @@ namespace
             type = findDriver (types, driver, error);
 
             if (type == nullptr)
-                return error;
+                return { nullptr, {}, error };
         }
         else
         {
@@ -178,19 +188,33 @@ namespace
             if (const auto found = std::ranges::find_if (types, lists); found != types.end())
                 type = *found;
             else
-                return noDriverHas (types, device);
+                return { nullptr, {}, noDriverHas (types, device) };
         }
 
         const auto deviceNames = type->getDeviceNames (false);
 
         if (deviceNames.isEmpty())
-            return type->getTypeName().toStdString() + " has no output devices; --list-devices lists the drivers and their devices";
+            return { nullptr, {}, type->getTypeName().toStdString() + " has no output devices; --list-devices lists the drivers and their devices" };
 
         const auto defaultIndex = std::max (0, type->getDefaultDeviceIndex (false));
         const auto deviceName = device.empty() ? deviceNames[defaultIndex] : juceString (device);
 
         if (! deviceNames.contains (deviceName))
-            return noSuchDevice (*type, device);
+            return { nullptr, {}, noSuchDevice (*type, device) };
+
+        return { type, deviceName, {} };
+    }
+
+    // Opens the output device asked for, keeping the sample rate and buffer size if it can.
+    std::string switchDevice (juce::AudioDeviceManager& devices, const std::string& driver, const std::string& device)
+    {
+        const auto named = findNamed (devices, driver, device);
+
+        if (named.type == nullptr)
+            return named.error;
+
+        auto* type = named.type;
+        const auto& deviceName = named.device;
 
         if (devices.getCurrentAudioDeviceType() != type->getTypeName())
             devices.setCurrentAudioDeviceType (type->getTypeName(), true);
@@ -340,6 +364,43 @@ std::string openDevice (juce::AudioDeviceManager& devices, const DeviceChoice& c
         return setRateAndSize (devices, choice.sampleRate, choice.bufferSize);
 
     return {};
+}
+
+StartingDevice startingDevice (juce::AudioDeviceManager& devices, const DeviceChoice& choice, const juce::XmlElement* saved)
+{
+    StartingDevice starting;
+
+    if (choice.driver.empty() && choice.device.empty())
+    {
+        const auto type = saved != nullptr ? saved->getStringAttribute ("deviceType") : juce::String();
+        const auto device = saved != nullptr ? saved->getStringAttribute ("audioOutputDeviceName") : juce::String();
+
+        starting.description = device.isEmpty() ? std::string ("the system's default output device")
+                                                : type.toStdString() + ": " + device.toStdString() + " (the device used last time)";
+        return starting;
+    }
+
+    const auto named = findNamed (devices, choice.driver, choice.device);
+
+    if (named.type == nullptr)
+    {
+        starting.error = named.error;
+        return starting;
+    }
+
+    // The saved setup with the device named put in, so what else it keeps
+    // (MIDI inputs, say) stays. The old device's rate, size and channels go:
+    // openDevice sets the rate and size asked for once it's open.
+    starting.setup = saved != nullptr ? std::make_unique<juce::XmlElement> (*saved) : std::make_unique<juce::XmlElement> ("DEVICESETUP");
+
+    for (const auto* attribute : { "audioDeviceName", "audioDeviceRate", "audioDeviceBufferSize", "audioDeviceInChans", "audioDeviceOutChans" })
+        starting.setup->removeAttribute (attribute);
+
+    starting.setup->setAttribute ("deviceType", named.type->getTypeName());
+    starting.setup->setAttribute ("audioOutputDeviceName", named.device);
+    starting.setup->setAttribute ("audioInputDeviceName", juce::String());
+    starting.description = named.type->getTypeName().toStdString() + ": " + named.device.toStdString();
+    return starting;
 }
 
 std::string noDeviceOpened (juce::AudioDeviceManager& devices)

@@ -11,6 +11,7 @@
 
 #include <juce_audio_devices/juce_audio_devices.h>
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,31 @@ namespace hocket::engine
     // open for the next run. Returns an error, or an empty string. A device that
     // won't open gets the driver's other outputs, a line of options for each.
     std::string openDevice (juce::AudioDeviceManager& devices, const DeviceChoice& choice);
+
+    // The device --play opens first (step 11, after the demo song): the one
+    // named, by --driver or --device; or else the one used last time, as
+    // Tracktion saved it (`saved`, its audio device setup); or else the
+    // system's default. Worked out from the drivers' lists alone, so deciding
+    // opens nothing and loads no driver. Tracktion used to open the saved
+    // device before --play switched to the one named, and an ASIO driver
+    // whose device is unplugged can hang there, before Ctrl+C is heard.
+    struct StartingDevice
+    {
+        // For Tracktion's device manager to open in place of the saved setup:
+        // the saved one with the device named put in. Null: the saved one as
+        // it is, or the default when nothing was saved.
+        std::unique_ptr<juce::XmlElement> setup;
+
+        // For "Opening <description> ...": "ASIO: FL Studio ASIO", "ASIO:
+        // FL Studio ASIO (the device used last time)", or "the system's
+        // default output device".
+        std::string description;
+
+        // A device named that isn't there, as openDevice says it; then nothing is opened.
+        std::string error;
+    };
+
+    StartingDevice startingDevice (juce::AudioDeviceManager& devices, const DeviceChoice& choice, const juce::XmlElement* saved);
 
     // For --play when no device opened by itself (the one used last time, then
     // its driver's default): what to try, the driver's outputs with a line of
