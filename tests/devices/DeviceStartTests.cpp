@@ -158,7 +158,7 @@ namespace
 //==============================================================================
 // The cold review's table: what rate and size each start opens at. Saved: the
 // ASUS output at 44100 Hz and 1024 samples, where its own are 48000 and 480.
-TEST_CASE ("--play naming the device used last time opens it at the saved rate and size, and saves them again" * doctest::should_fail()) // the cold review's finding 1
+TEST_CASE ("--play naming the device used last time opens it at the saved rate and size, and saves them again")
 {
     const auto asus = saved ("Windows Audio", "ASUS Output", 44100.0, 1024);
     const auto started = start ({ "Windows Audio", "ASUS Output" }, asus.get());
@@ -172,7 +172,7 @@ TEST_CASE ("--play naming the device used last time opens it at the saved rate a
     CHECK_FALSE (started.midiOpened);
 }
 
-TEST_CASE ("--play naming another of the same driver's devices asks it for the saved rate and size" * doctest::should_fail()) // the cold review's finding 1
+TEST_CASE ("--play naming another of the same driver's devices asks it for the saved rate and size")
 {
     const auto asus = saved ("Windows Audio", "ASUS Output", 44100.0, 1024);
     const auto started = start ({ "Windows Audio", "Speakers" }, asus.get());
@@ -184,7 +184,7 @@ TEST_CASE ("--play naming another of the same driver's devices asks it for the s
     CHECK (started.made == Names { "Windows Audio: Speakers" });
 }
 
-TEST_CASE ("--play naming another driver's device asks it for the saved rate and size too, and makes no other" * doctest::should_fail()) // the cold review's finding 1
+TEST_CASE ("--play naming another driver's device asks it for the saved rate and size too, and makes no other")
 {
     // Before the fix, the switch to ASIO made ASIO4ALL, the driver's default,
     // first, and FL Studio ASIO then got ASIO4ALL's size; now it's asked for
@@ -222,7 +222,7 @@ TEST_CASE ("--play with only --buffer-size opens the device used last time, then
     CHECK (started.size == 512);
 }
 
-TEST_CASE ("--play naming ASIO4ALL, saved at 1024 samples, keeps 1024 (it buzzes at its own 512 on the Magni)" * doctest::should_fail()) // the cold review's finding 1
+TEST_CASE ("--play naming ASIO4ALL, saved at 1024 samples, keeps 1024 (it buzzes at its own 512 on the Magni)")
 {
     const auto asio4all = saved ("ASIO", "ASIO4ALL v2", 44100.0, 1024);
     const auto started = start ({ "ASIO", "ASIO4ALL v2" }, asio4all.get());

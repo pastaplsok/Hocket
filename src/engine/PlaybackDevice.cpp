@@ -389,11 +389,12 @@ StartingDevice startingDevice (juce::AudioDeviceManager& devices, const DeviceCh
     }
 
     // The saved setup with the device named put in, so what else it keeps
-    // (MIDI inputs, say) stays. The old device's rate, size and channels go:
-    // openDevice sets the rate and size asked for once it's open.
+    // (MIDI inputs, say) stays, the saved rate and size among it: the device
+    // named is asked for them, as --play asked a device it switched to before
+    // (the cold review's finding 1). Only the old device's channels go.
     starting.setup = saved != nullptr ? std::make_unique<juce::XmlElement> (*saved) : std::make_unique<juce::XmlElement> ("DEVICESETUP");
 
-    for (const auto* attribute : { "audioDeviceName", "audioDeviceRate", "audioDeviceBufferSize", "audioDeviceInChans", "audioDeviceOutChans" })
+    for (const auto* attribute : { "audioDeviceName", "audioDeviceInChans", "audioDeviceOutChans" })
         starting.setup->removeAttribute (attribute);
 
     starting.setup->setAttribute ("deviceType", named.type->getTypeName());
