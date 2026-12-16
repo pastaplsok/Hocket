@@ -75,6 +75,11 @@ function Get-StopResults ([string] $PlayLog, [string] $HowItEnded, [int] $ExitCo
     if ($stopped -match '(the output was silent|peak output level \S+ dBFS)') {
         New-Result 'Peak output level' 'NOTE' $Matches[1]
     }
+
+    # How long it played, from when playback first started: "; ran 20 min 31 s" at the end.
+    if ($stopped -match '; ran (\d[^;]*)$') {
+        New-Result 'Ran' 'NOTE' $Matches[1]
+    }
 }
 <#
 .SYNOPSIS

@@ -9,6 +9,7 @@ add_executable(hocket_core_tests
     CommandBusTests.cpp
     CommandSequenceTests.cpp
     DrumMapTests.cpp
+    DurationsTests.cpp
     GestureTests.cpp
     JsonTextTests.cpp
     KitTests.cpp

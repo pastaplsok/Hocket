@@ -10,6 +10,7 @@
 #include "api/Protocol.h"
 #include "api/Server.h"
 #include "api/TokenFile.h"
+#include "core/Durations.h"
 #include "core/Paths.h"
 #include "core/commands/CommandBus.h"
 #include "core/kits/KitCatalog.h"
@@ -799,13 +800,18 @@ namespace
         std::cout << played.message << (options.watch ? "; saving project.json or a clip file outside Hocket plays the change" : "") << ". "
                   << hocket::storage::SaveKeys::hint << "; Ctrl+C to stop." << std::endl;
 
+        // For the exit report's "ran 20 min 31 s": from when playback first started.
+        const auto playStarted = std::chrono::steady_clock::now();
+
         {
             PlayLoop loop (bus, sync, playbackDevice, api, server, *projectFolder, recoveryKeeper, options.watch, localUser);
             juce::MessageManager::getInstance()->runDispatchLoop();
         }
 
         std::cout << bus.execute (hocket::commands::Stop {}, localUser).message << "; " << playbackDevice.xrunReport() << "; "
-                  << hocket::engine::describePeak (master.peak()) << std::endl;
+                  << hocket::engine::describePeak (master.peak()) << "; ran "
+                  << hocket::describeRunTime (std::chrono::duration_cast<std::chrono::seconds> (std::chrono::steady_clock::now() - playStarted))
+                  << std::endl;
 
         if (const auto warning = hocket::engine::clippingWarning (master.peak(), master.clippedSamples(), master.volume()); ! warning.empty())
             std::cerr << warning << "\n";

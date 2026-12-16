@@ -105,6 +105,13 @@ try {
         'NOTE Late audio callbacks: 2 audio callbacks took longer than their block',
         'NOTE Peak output level: peak output level -23.1 dBFS')
 
+    Test-Stop 'how long it ran, at the end of the line' "${playing}stopped; this driver doesn't report xruns, and no audio callback took longer than its block; peak output level -8.2 dBFS; ran 20 min 31 s`n" 'ctrl-c' 0 $false @(
+        'PASS --play stops cleanly on Ctrl+C: *',
+        "NOTE Xruns: this driver doesn't report them*",
+        'NOTE Late audio callbacks: no audio callback took longer than its block',
+        'NOTE Peak output level: peak output level -8.2 dBFS',
+        'NOTE Ran: 20 min 31 s')
+
     Test-Stop 'a crash on the way out, before "stopped" was written' $playing 'ctrl-c' -1073741819 $true @(
         "FAIL --play stops cleanly on Ctrl+C: it exited with code -1073741819 (0xC0000005)*no 'stopped' line*")
 
