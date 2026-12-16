@@ -174,10 +174,16 @@ TEST_CASE ("the watchdog: a block that sleeps has the audio thread listed though
     const auto seen = watchdog.describe (0, played.wall, names);
     MESSAGE (lateBlock (0, played.wall, played.cpu, watchdog.heldDuring (0)) << seen);
 
+    // Listed though it waits: its commonest stack is the sleep. Now and then a
+    // snapshot catches it just back from the sleep's system call (in
+    // RtlDelayExecution, 1 of 16 in one run of 23); it isn't stalled for that.
     REQUIRE (watchdog.snapshotsOf (0) >= 5);
-    CHECK (seen.find ("- the audio thread (thread " + std::to_string (played.thread) + "), not in a wait in 0 of ") != std::string::npos);
-    CHECK (seen.find ("its CPU time barely grew, ") != std::string::npos);
-    CHECK (seen.find (", waiting:") != std::string::npos);
+    const auto audioLine = seen.find ("- the audio thread (thread " + std::to_string (played.thread) + "), not in a wait in ");
+    REQUIRE (audioLine != std::string::npos);
+    const auto audio = seen.substr (audioLine);
+    CHECK (audio.find ("its CPU time barely grew, ") < audio.find ('\n'));
+    const auto commonestStack = audio.substr (audio.find ('\n') + 1); // "        15 of 15 snapshots, waiting:" and the frames
+    CHECK (commonestStack.substr (0, commonestStack.find ('\n')).ends_with (", waiting:"));
     CHECK (seen.find ("mid-work, but stalled") == std::string::npos);
     CHECK_FALSE (lists (seen, waiterId.load()));
     CHECK (seen.find ("waiting (in a wait or sleep call) in every snapshot") != std::string::npos);
@@ -229,23 +235,40 @@ TEST_CASE ("the watchdog: holding the threads doesn't change the verdict: a work
 {
     (void) platform::currentThreadCpuSeconds();
 
+    REQUIRE (platform::currentThreadCpuSeconds().has_value());
+
     // The block works for 15 ms of CPU. Past its budget, the watchdog holds it
-    // 3 ms or more a snapshot, so most of its wall time is the watchdog's.
-    BlockWatchdog watchdog (options (0.005, 3000us));
-    std::this_thread::sleep_for (20ms);
+    // 3 ms or more a snapshot, so most of its wall time is the watchdog's. That
+    // needs the watchdog to get its turns: in one of 20 overnight runs it took
+    // only one snapshot, and the block itself lost 6 ms it wasn't held (the
+    // machine pausing, most likely), so a try with fewer than 5 is shown and
+    // made again, up to 3 times. The checks are the same whichever try it is.
+    Played played;
+    double held = 0.0;
 
-    const auto played = play (watchdog, 0, []
+    for (int attempt = 1; attempt <= 3; ++attempt)
     {
-        const auto start = platform::currentThreadCpuSeconds();
-        REQUIRE (start.has_value());
+        BlockWatchdog watchdog (options (0.005, 3000us));
+        std::this_thread::sleep_for (20ms);
 
-        for (auto now = start; now && *now - *start < 0.015; now = platform::currentThreadCpuSeconds()) {}
-    });
+        played = play (watchdog, 0, []
+        {
+            const auto start = platform::currentThreadCpuSeconds();
 
-    watchdog.stop();
-    const auto held = watchdog.heldDuring (0);
-    MESSAGE ("wall " << played.wall * 1000.0 << " ms, CPU " << played.cpu * 1000.0 << " ms, held " << held * 1000.0 << " ms in "
-                     << watchdog.snapshotsOf (0) << " snapshots");
+            for (auto now = start; now && *now - *start < 0.015; now = platform::currentThreadCpuSeconds()) {}
+        });
+
+        watchdog.stop();
+        held = watchdog.heldDuring (0);
+        MESSAGE ("try " << attempt << ": wall " << played.wall * 1000.0 << " ms, CPU " << played.cpu * 1000.0 << " ms, held " << held * 1000.0
+                        << " ms in " << watchdog.snapshotsOf (0) << " snapshots");
+
+        if (watchdog.snapshotsOf (0) >= 5)
+            break;
+
+        const SymbolNames names;
+        MESSAGE ("too few snapshots to show the hold's effect; what the watchdog saw: " << watchdog.describe (0, played.wall, names));
+    }
 
     // Without taking it off, the held time alone would make it look like waiting.
     REQUIRE (played.cpu < 0.5 * played.wall);

@@ -201,7 +201,33 @@ Steps 1 to 10 are done; their records (what was planned, decided, built and meas
     - **For Lee to check:**
       - **The watchdog runs in Release builds only.** Debug builds of Tracktion go over budget all the time, and their budget isn't checked, so there it would only slow them down.
       - **Each snapshot holds every thread for about 0.3 to 0.8 ms** (about 20 threads in the tests; Tracktion plays the graph on 20, the laptop's logical CPUs). It only starts once a block is already over budget, and it's taken off the block's time before the verdict, but it makes a slow block last longer than it would have, and the blocks after it start late.
-      - **The means with the watchdog on** (above): to look at again with the 20 runs' numbers.
+      - **The means with the watchdog on** (above): to look at again with the 20 runs' numbers. (Done in part 2: the difference was the evening's machine, not the watchdog.)
+  - **Part 6, part 2: the 20 runs** (done 2026-12-15, 21:32 to 23:37, the laptop left alone). The engine suite, `build\vs2026-symbols`'s `hocket_engine_tests.exe` at `8a6b49d`, 20 times in a row, every run's output kept in `%TEMP%\hocket-watchdog-runs` (`run-01.txt` to `run-20.txt`, `runs.txt`, `summary.txt`); each run about 6 min 15 s; none hung. Then, for a baseline under the same conditions, 3 runs with the watchdog off (`HOCKET_TEST_NO_WATCHDOG=1`, `off-01.txt` to `off-03.txt`, `summary-off.txt`), 23:39 to 23:58.
+    - **The slow block didn't come back. No block went over budget in any of the 23 runs**, so the watchdog never had a slow block to sample, and it stays in. Each run's slowest block was 2.0 to 4.9 ms (the budget is 5.8 ms), nearly always in the bursts test or before the rewrites start; 34.7 ms (part 4) stays unexplained.
+    - **Every stress test passed in every run.** 19 of the 20 runs passed all 181 cases. Run 5 failed one, the watchdog's own test of its hold: it took only 1 snapshot in a 24 ms block where every other run took 10 to 12, and the block's own thread lost 6 ms it wasn't held, most likely the machine pausing (about 22:00, just after the laptop was left). Off run 2 failed another of the watchdog's own tests, which ran on the old check: a sleeping thread caught once just back from its sleep's system call (`RtlDelayExecution+0x34`, 1 of 16 snapshots), which the test wrongly required never to happen (the same failure showed once in 3 Release runs earlier that night).
+    - **Slowest block and mean, in ms**, by stress test: the 20 runs with the watchdog on (slowest: worst and median; mean: median), against the 3 off:
+
+      | Stress test | On, 20 runs: slowest (worst, median) / mean | Off, 3 runs: slowest (worst, median) / mean |
+      |---|---|---|
+      | 200 rewrites (during them) | 1.09, 0.788 / 0.161 | 0.777, 0.688 / 0.136 |
+      | rewrites that move notes | 3.16, 2.18 / 0.094 | 2.67, 2.63 / 0.084 |
+      | clips moved | 1.08, 0.774 / 0.181 | 0.854, 0.722 / 0.156 |
+      | clips added and removed | 1.46, 0.778 / 0.177 | 0.777, 0.768 / 0.155 |
+      | tracks added and removed | 1.27, 0.693 / 0.159 | 0.769, 0.615 / 0.150 |
+      | an instrument added and removed | 1.22, 0.700 / 0.158 | 0.681, 0.644 / 0.152 |
+      | volume and pan | 1.05, 0.762 / 0.167 | 0.637, 0.587 / 0.136 |
+      | mute | 0.992, 0.751 / 0.161 | 0.730, 0.674 / 0.154 |
+      | tempo | 1.36, 0.952 / 0.348 | 1.09, 0.952 / 0.344 |
+      | a drum clip rewritten | 0.826, 0.490 / 0.069 | 0.527, 0.465 / 0.062 |
+      | a drum clip between two patterns | 0.573, 0.433 / 0.068 | 0.554, 0.433 / 0.070 |
+      | kits swapped | 0.697, 0.441 / 0.065 | 0.581, 0.530 / 0.070 |
+      | bursts of 4 changes in a block | 4.94, 3.48 / 0.108 | 3.49, 3.22 / 0.115 |
+
+      **The watchdog doesn't disturb what it watches, as far as these show:** the medians of the slowest blocks are within about 0.1 ms of the off runs' (both ways), and the means within 0.03 ms. The worst slowest blocks are higher with it on, but that's the worst of 20 runs against the worst of 3. Part 1's evening pair (means 0.25 to 0.55 ms, on and off alike) ran with Lee and this session at work on the laptop; the night's are about half that, with or without the watchdog.
+    - **After the runs, the watchdog's own tests made sturdier** (test code only; both are new tests of part 1, not engine tests whose limits Lee set): the hold test now tries again, up to 3 times, when the watchdog got fewer than 5 snapshots, printing what it saw each time, with the same checks on the try that counts; and the sleeping-block test checks that the audio thread is listed, its commonest stack a wait, and nothing called stalled, rather than "out of a wait in 0 snapshots". 10 of 10 runs of the watchdog's tests passed after. (A `REQUIRE` inside a lambda on the block's own thread, where a failure would end the process, moved out to the test's thread.)
+    - **For Lee to check:**
+      - **The two test changes above**, made without waiting: say if changes to the watchdog's own tests should wait for you, as changes to what an engine test accepts do.
+      - **What's next for the 34.7 ms block:** nothing more in step 11, Claude suggests. The watchdog is on in every Release run from now on (the full suite, the acceptance runs, fresh clones), so if it comes back, its line says what every thread was doing.
 - **Part 5's brief**, for the fresh session that builds the demo song (Lee clears the context first). Read this, and do what it says; parts 1 to 4 are done (the record above). Part 4's slow block doesn't hold part 5 up (Lee): its watchdog is part 6's.
   - **The point:** Milestone 1's acceptance check. Starting from `--new`, Claude builds a song with at least four tracks, drums among them, through the `hocket` MCP tools, while Lee listens at the desk on the Magni, with no glitch. It's saved as `examples/m1-demo`.
   - **The song** (Lee, 2026-12-15): drum and bass, liquid-leaning, around 174 BPM in 4/4. A two-step beat with ghost notes on the bundled electronic kit, a low bass, chords and a lead. Sketch it first, and let Lee steer. It's "a song, not a loop": sections (an intro, drops, a breakdown), with linked clips where a part repeats. Until Milestone 4 every synth track is the same default patch, trimmed by 12 dB, so parts differ by register, rhythm and level, not sound. A chord of many notes at full velocity can clip at the default 0 dB master: keep an eye on levels, and `--play`'s exit report warns of clipping.
