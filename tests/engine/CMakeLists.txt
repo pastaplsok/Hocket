@@ -16,6 +16,7 @@ add_executable(hocket_engine_tests
     EngineTestMain.cpp
     EngineTesting.cpp
     EngineTesting.h
+    FakeDrivers.h
     GainStageTests.cpp
     KitLibraryTests.cpp
     LivePlaybackTests.cpp
