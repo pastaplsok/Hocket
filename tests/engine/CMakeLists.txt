@@ -4,6 +4,9 @@
 add_executable(hocket_engine_tests
     AllocationCounter.cpp
     AllocationCounter.h
+    BlockWatchdog.cpp
+    BlockWatchdog.h
+    BlockWatchdogTests.cpp
     BugSweepTests.cpp
     BundledKitRenderTests.cpp
     DrumSamplerTests.cpp
@@ -28,13 +31,15 @@ add_executable(hocket_engine_tests
     SampleRateConversionTests.cpp
     StackSampler.cpp
     StackSampler.h
+    StackWalk.cpp
+    StackWalk.h
     StressTests.cpp
     StructureSyncTests.cpp
     SweepReviewTests.cpp)
 
 target_link_libraries(hocket_engine_tests PRIVATE hocket_engine hocket_platform doctest::doctest)
 
-# StackSampler names frames with dbghelp; the main asks for 1 ms timers with winmm.
+# StackWalk names frames with dbghelp; the main asks for 1 ms timers with winmm.
 if(WIN32)
     target_link_libraries(hocket_engine_tests PRIVATE dbghelp winmm)
 endif()

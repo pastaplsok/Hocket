@@ -1,4 +1,5 @@
 #include "StackSampler.h"
+#include "StackWalk.h"
 
 #ifdef _WIN32
 
@@ -6,7 +7,6 @@
  #define NOMINMAX
 #endif
 #include <windows.h>
-#include <dbghelp.h>
 
 #include <algorithm>
 #include <array>
@@ -22,74 +22,7 @@ namespace hocket::testing
 namespace
 {
     constexpr int maxFrames = 48;
-    using Frames = std::vector<DWORD64>;
-
-    // Walks a suspended thread's stack with the OS's own unwind data. Nothing
-    // here allocates or takes a lock the suspended thread might hold, which
-    // dbghelp's StackWalk64 can't promise.
-    Frames walk (HANDLE thread)
-    {
-        CONTEXT context {};
-        context.ContextFlags = CONTEXT_FULL;
-
-        if (! GetThreadContext (thread, &context))
-            return {};
-
-        std::array<DWORD64, maxFrames> frames {};
-        int count = 0;
-
-        while (count < maxFrames && context.Rip != 0)
-        {
-            frames[static_cast<std::size_t> (count++)] = context.Rip;
-            DWORD64 imageBase = 0;
-            auto* function = RtlLookupFunctionEntry (context.Rip, &imageBase, nullptr);
-
-            if (function == nullptr)
-            {
-                // A leaf function: the return address is at the top of the stack.
-                context.Rip = *reinterpret_cast<DWORD64*> (context.Rsp);
-                context.Rsp += 8;
-                continue;
-            }
-
-            void* handlerData = nullptr;
-            DWORD64 establisherFrame = 0;
-            RtlVirtualUnwind (UNW_FLAG_NHANDLER, imageBase, context.Rip, function, &context, &handlerData, &establisherFrame, nullptr);
-        }
-
-        return { frames.begin(), frames.begin() + count };
-    }
-
-    std::string describe (HANDLE process, DWORD64 address)
-    {
-        alignas (SYMBOL_INFO) char buffer[sizeof (SYMBOL_INFO) + MAX_SYM_NAME] {};
-        auto* symbol = reinterpret_cast<SYMBOL_INFO*> (buffer);
-        symbol->SizeOfStruct = sizeof (SYMBOL_INFO);
-        symbol->MaxNameLen = MAX_SYM_NAME;
-
-        std::ostringstream text;
-        IMAGEHLP_MODULE64 module {};
-        module.SizeOfStruct = sizeof (module);
-
-        if (SymGetModuleInfo64 (process, address, &module))
-            text << module.ModuleName << "!";
-
-        DWORD64 displacement = 0;
-
-        if (SymFromAddr (process, address, &displacement, symbol))
-            text << symbol->Name << "+0x" << std::hex << displacement << std::dec;
-        else
-            text << "0x" << std::hex << address << std::dec;
-
-        IMAGEHLP_LINE64 line {};
-        line.SizeOfStruct = sizeof (line);
-        DWORD lineDisplacement = 0;
-
-        if (SymGetLineFromAddr64 (process, address, &lineDisplacement, &line))
-            text << "  (" << line.FileName << ":" << line.LineNumber << ")";
-
-        return text.str();
-    }
+    using Frames = std::vector<std::uint64_t>;
 }
 
 struct StackSampler::Impl
@@ -114,11 +47,13 @@ struct StackSampler::Impl
                 if (! running.load() || SuspendThread (target) == static_cast<DWORD> (-1))
                     break;
 
-                auto frames = walk (target);
+                // Nothing allocates while it's suspended: it might hold the heap's lock.
+                std::array<std::uint64_t, maxFrames> frames {};
+                const auto count = walkStack (target, frames.data(), maxFrames);
                 ResumeThread (target);
 
                 if (samples.size() < samples.capacity())
-                    samples.push_back (std::move (frames));
+                    samples.emplace_back (frames.begin(), frames.begin() + count);
             }
         });
     }
@@ -148,11 +83,7 @@ std::string StackSampler::stop()
     if (impl->sampler.joinable())
         impl->sampler.join();
 
-    // Names come from the PDBs next to the program, and Windows' own exports.
-    const auto process = GetCurrentProcess();
-    SymSetOptions (SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
-    const auto symbols = SymInitialize (process, nullptr, TRUE);
-
+    const SymbolNames names;
     std::map<Frames, int> counts;
 
     for (const auto& frames : impl->samples)
@@ -167,18 +98,15 @@ std::string StackSampler::stop()
 
     std::ostringstream text;
     text << impl->samples.size() << " samples of the message thread, " << counts.size() << " distinct stacks"
-         << (symbols ? "" : " (no symbols could be loaded)") << ":\n";
+         << (names.loaded() ? "" : " (no symbols could be loaded)") << ":\n";
 
     for (const auto& [count, frames] : byCount)
     {
         text << "\n" << count << " sample(s):\n";
 
         for (const auto address : *frames)
-            text << "    " << describe (process, address) << "\n";
+            text << "    " << names.describe (address) << "\n";
     }
-
-    if (symbols)
-        SymCleanup (process);
 
     return text.str();
 }

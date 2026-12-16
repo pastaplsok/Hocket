@@ -7,6 +7,7 @@
 // and runs the message loop between them, where Tracktion rebuilds its
 // playback graph and hands it to the audio thread.
 
+#include "BlockWatchdog.h"
 #include "DrumTesting.h"
 #include "EngineTesting.h"
 
@@ -23,6 +24,7 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <sstream>
 #include <thread>
 
@@ -43,12 +45,29 @@ namespace
     // How long each block took Tracktion: by the clock on the wall, and on the
     // audio thread's CPU. A block over its budget with little CPU time was
     // kept waiting, by the OS running something else or by a lock; one with
-    // about as much CPU time as wall time was work.
+    // about as much CPU time as wall time was work. In Release builds, the
+    // watchdog (BlockWatchdog.h) also says what it saw of each block over
+    // budget, and how long it held the threads suspended during each block,
+    // which is taken off the wall time before that verdict.
     struct BlockTimes
     {
         std::vector<double> wall; // seconds
         std::vector<double> cpu;  // seconds; negative where it couldn't be measured
+        std::vector<double> held; // seconds; empty without the watchdog
+        std::map<int, std::string> watched; // what the watchdog saw, to follow the block's line
     };
+
+    // The watchdog samples every thread while a block runs over budget. Debug
+    // builds run over budget all the time, and their budget isn't checked.
+    // HOCKET_TEST_NO_WATCHDOG=1 turns it off, to measure the blocks without it.
+    bool watchdogOn()
+    {
+#ifdef NDEBUG
+        return juce::SystemStats::getEnvironmentVariable ("HOCKET_TEST_NO_WATCHDOG", {}) != "1";
+#else
+        return false;
+#endif
+    }
 
     // Plays the device on a real-time thread, a block each time a sound card
     // would ask for one, into a buffer allocated up front. Plays until told to
@@ -67,6 +86,10 @@ namespace
 
             // Its first call measures the CPU's cycle counter for 20 ms: not on the audio thread.
             (void) platform::currentThreadCpuSeconds();
+
+            if (watchdogOn())
+                watchdog = std::make_unique<BlockWatchdog> (BlockWatchdog::Options { blockSeconds, capacity, maxSeconds + 1.0, {} });
+
             REQUIRE (startRealtimeThread ({}));
         }
 
@@ -79,15 +102,24 @@ namespace
 
         bool isDone() const { return ! isThreadRunning(); }
 
-        // Once it's done: what it played, and how long each block took Tracktion.
+        // Once it's done: what it played, and how long each block took Tracktion,
+        // with what the watchdog saw.
         const juce::AudioBuffer<float>& output() const { return audio; }
-        const BlockTimes& blockTimes() const { return times; }
+
+        const BlockTimes& blockTimes()
+        {
+            if (watchdog != nullptr && isDone() && times.held.empty())
+                takeWatchdogsReport();
+
+            return times;
+        }
 
     private:
         FakeAudioDevice& device;
         const int capacity;
         juce::AudioBuffer<float> audio;
         BlockTimes times;
+        std::unique_ptr<BlockWatchdog> watchdog;
         std::atomic<int> played { 0 };
         std::atomic<int> lastBlock { capacity };
 
@@ -101,11 +133,46 @@ namespace
                 std::this_thread::sleep_until (start + std::chrono::duration_cast<Clock::duration> (std::chrono::duration<double> (i * blockSeconds)));
                 const auto block = static_cast<std::size_t> (i);
                 const auto cpuBefore = platform::currentThreadCpuSeconds();
+
+                if (watchdog != nullptr)
+                    watchdog->blockStarted (i);
+
                 times.wall[block] = device.playBlock (audio, i * blockSize);
+
+                if (watchdog != nullptr)
+                    watchdog->blockEnded();
+
                 const auto cpuAfter = platform::currentThreadCpuSeconds();
                 times.cpu[block] = cpuBefore && cpuAfter ? *cpuAfter - *cpuBefore : -1.0;
                 played.store (i + 1);
             }
+        }
+
+        void takeWatchdogsReport()
+        {
+            watchdog->stop();
+            const auto blocks = played.load();
+            times.held.assign (static_cast<std::size_t> (blocks), 0.0);
+            std::vector<int> late;
+
+            for (int i = 0; i < blocks; ++i)
+            {
+                times.held[static_cast<std::size_t> (i)] = watchdog->heldDuring (i);
+
+                if (times.wall[static_cast<std::size_t> (i)] > blockSeconds)
+                    late.push_back (i);
+            }
+
+            if (late.empty())
+                return;
+
+            // Loading the symbols takes a while: once, for all of them. The
+            // report shows at most 10 blocks' lines anyway.
+            const SymbolNames names;
+            constexpr std::size_t described = 16;
+
+            for (std::size_t i = 0; i < late.size() && i < described; ++i)
+                times.watched[late[i]] = watchdog->describe (late[i], times.wall[static_cast<std::size_t> (late[i])], names);
         }
     };
 
@@ -139,24 +206,6 @@ namespace
         std::vector<std::string> late; // each block over budget, with both its times and what they say
     };
 
-    // "block 812 took 6.14 ms, 0.21 ms of it on the audio thread's CPU: it
-    // was kept waiting (the OS ran something else, or a lock held it), not working"
-    std::string lateBlock (int block, double wall, double cpu)
-    {
-        std::ostringstream text;
-        text.precision (3);
-        text << "block " << block << " took " << wall * 1000.0 << " ms";
-
-        if (cpu < 0.0)
-            text << " (its CPU time couldn't be measured)";
-        else if (cpu < 0.5 * wall)
-            text << ", " << cpu * 1000.0 << " ms of it on the audio thread's CPU: it was kept waiting (the OS ran something else, or a lock held it), not working";
-        else
-            text << ", " << cpu * 1000.0 << " ms of it on the audio thread's CPU: it was working, so the work itself was too much";
-
-        return text.str();
-    }
-
     Timing timing (const BlockTimes& times, int firstBlock, int endBlock)
     {
         Timing result;
@@ -165,13 +214,15 @@ namespace
         {
             const auto wall = times.wall[static_cast<std::size_t> (i)];
             const auto cpu = times.cpu[static_cast<std::size_t> (i)];
+            const auto held = static_cast<std::size_t> (i) < times.held.size() ? times.held[static_cast<std::size_t> (i)] : 0.0;
             ++result.blocks;
             result.mean += wall;
 
             if (wall > blockSeconds)
             {
                 ++result.overBudget;
-                result.late.push_back (lateBlock (i, wall, cpu));
+                const auto watched = times.watched.find (i);
+                result.late.push_back (lateBlock (i, wall, cpu, held) + (watched != times.watched.end() ? watched->second : std::string()));
             }
 
             if (wall > result.slowest)
@@ -338,6 +389,19 @@ TEST_CASE ("the harness reports a block over budget with its wall-clock and CPU 
     CHECK (result.late[1] == "block 3 took 6.1 ms, 6 ms of it on the audio thread's CPU: it was working, so the work itself was too much");
     CHECK (result.late[2] == "block 4 took 7 ms (its CPU time couldn't be measured)");
     CHECK (describe (result).find (". Over budget: block 1 took 6.14 ms") != std::string::npos);
+}
+
+TEST_CASE ("the harness reports what the watchdog saw of a block over budget, with what it held taken off before the verdict")
+{
+    BlockTimes times { { 0.0002, 0.010, 0.0003 }, { 0.0002, 0.0035, 0.0003 }, { 0.0, 0.006, 0.0001 }, {} };
+    times.watched[1] = ".\n    The watchdog, on another thread, woke on time in the block's span (at most 0.4 ms late), so it wasn't the whole machine stalling";
+    const auto result = timing (times, 0, 3);
+
+    CHECK (result.overBudget == 1);
+    REQUIRE (result.late.size() == 1);
+    CHECK (result.late[0]
+           == "block 1 took 10 ms (4 ms without the 6 ms the watchdog held the threads suspended), 3.5 ms of it on the audio thread's CPU: it was working, so the work itself was too much"
+              ".\n    The watchdog, on another thread, woke on time in the block's span (at most 0.4 ms late), so it wasn't the whole machine stalling");
 }
 
 TEST_CASE ("stress: 200 rewrites at 20 a second during playback cause no xruns and no dropouts")
