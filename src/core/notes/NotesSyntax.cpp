@@ -310,8 +310,8 @@ Parsed<Ticks> parseLength (std::string_view text)
     const auto fail = [text] (const std::string& why)
     {
         return Parsed<Ticks> { {}, quoted (text) + " isn't a valid length: " + why
-                                       + ". Lengths are a fraction of a whole note ('1/4', '1/8', '3/16'), "
-                                         "a triplet ('1/8t'), or ticks ('250tk', 960 per quarter note)" };
+                                       + ". Lengths are a fraction of a whole note ('1/4', '1/8', '3/16'; '1/1' is a whole note, "
+                                         "'3/2' one and a half, '2/1' two), a triplet ('1/8t'), or ticks ('250tk', 960 per quarter note)" };
     };
 
     if (text.ends_with ("tk"))

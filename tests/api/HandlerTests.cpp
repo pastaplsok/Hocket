@@ -451,10 +451,9 @@ TEST_CASE ("the overview and read_clip show linked clips, mix settings, and what
               "\n"
               "Tracks, in display order:\n"
               "- trk-bass \"Bass\" (midi; volume 0dB, pan C), devices: dev-bass-synth (hocket:synth)\n"
-              "  - clip clp-bass: 1.1 to 2.1 (@length 1bar), 1 note, file clips/bass.notes (linked with clp-bass-again, clp-lead)\n"
-              "  - clip clp-bass-again: 3.1 to 4.1 (@length 1bar), 1 note, file clips/bass.notes (linked with clp-bass, clp-lead)\n"
+              "  - clips/bass.notes (@length 1bar, 1 note), linked: clp-bass at 1.1, clp-bass-again at 3.1; also clp-lead on trk-lead\n"
               "- trk-lead \"Lead\" (midi; volume -6.5dB, pan L20, muted, soloed), devices: none\n"
-              "  - clip clp-lead: 2.1 to 3.1 (@length 1bar), 1 note, file clips/bass.notes (linked with clp-bass, clp-bass-again)\n"
+              "  - clips/bass.notes (@length 1bar, 1 note), linked: clp-lead at 2.1; also clp-bass, clp-bass-again on trk-bass\n"
               "\n"
               "Installed kits: none, so a drum sampler has nothing to play.\n"
               "\n"
@@ -707,8 +706,7 @@ TEST_CASE ("write_clip names the new entry and says whether the text was stored 
         CHECK (client.text ("write_clip", { { "clip_id", "clp-bass" }, { "notes", "@length 1bar\n\n1.3 E2 1/4 v100\n1.2 D2 1/4 v100\n1.1 C2 2/8 v100\n" } })
                == "#1 wrote clip clp-bass (3 notes)\n"
                   "Stored in canonical form, which differs from what you sent: rewrote one line: `1.1 C2 2/8 v100` became "
-                  "`1.1      C2    1/4   v100`; sorted the lines by position; changed spacing (columns are fixed-width). "
-                  "read_clip returns the stored text.");
+                  "`1.1      C2    1/4   v100`; sorted the lines by position. read_clip returns the stored text.");
     }
 
     SUBCASE ("the same notes again")
@@ -1083,17 +1081,25 @@ TEST_CASE ("clips: added, linked, made unique, moved and removed, and a file sho
     const auto linked = textOf (client.call ("add_clip", { { "track_id", "trk-bass" }, { "start", "5.1" }, { "linked_to", "clp-bass" } }));
     CHECK (linked.starts_with ("#2 added clip clp-bass-3 on trk-bass at 5.1, linked to clp-bass"));
 
-    const auto overview = client.text ("get_project_overview");
-    CHECK (contains (overview, "  - clip clp-bass-2: 3.1 to 5.1 (@length 2bars), 0 notes\n"));
-    CHECK (contains (overview, "  - clip clp-bass-3: 5.1 to 7.1 (@length 2bars), 14 notes, file clips/bass.notes (linked with clp-bass)\n"));
+    CHECK (textOf (client.call ("add_clip", { { "track_id", "trk-bass" }, { "start", "7.1" }, { "bars", 1 }, { "file", "clips/riff.notes" } }))
+           == "#3 added clip clp-bass-4 on trk-bass at 7.1 (empty, 1bar). Its notes are in clips/riff.notes");
 
-    CHECK (textOf (client.call ("make_clip_unique", { { "clip_id", "clp-bass-3" } })) == "#3 made clip clp-bass-3 unique, with its own file clips/bass-3.notes");
-    CHECK (textOf (client.call ("move_clip", { { "clip_id", "clp-bass-3" }, { "start", "9.1" } })) == "#4 moved clp-bass-3 to 9.1");
-    CHECK (textOf (client.call ("remove_clip", { { "clip_id", "clp-bass-2" } })) == "#5 removed clip clp-bass-2 from trk-bass");
+    // Linked clips are one line for their file, in the place of the first; the others a line each.
+    const auto overview = client.text ("get_project_overview");
+    CHECK (contains (overview, "devices: dev-bass-synth (hocket:synth)\n"
+                               "  - clips/bass.notes (@length 2bars, 14 notes), linked: clp-bass at 1.1, clp-bass-3 at 5.1\n"
+                               "  - clip clp-bass-2: 3.1 to 5.1 (@length 2bars), 0 notes\n"
+                               "  - clip clp-bass-4: 7.1 to 8.1 (@length 1bar), 0 notes, file clips/riff.notes\n"));
+    CHECK (textOf (client.call ("remove_clip", { { "clip_id", "clp-bass-4" } })) == "#4 removed clip clp-bass-4 from trk-bass");
+
+    CHECK (textOf (client.call ("make_clip_unique", { { "clip_id", "clp-bass-3" } })) == "#5 made clip clp-bass-3 unique, with its own file clips/bass-3.notes");
+    CHECK (contains (client.text ("get_project_overview"), "  - clip clp-bass: 1.1 to 3.1 (@length 2bars), 14 notes\n"));
+    CHECK (textOf (client.call ("move_clip", { { "clip_id", "clp-bass-3" }, { "start", "9.1" } })) == "#6 moved clp-bass-3 to 9.1");
+    CHECK (textOf (client.call ("remove_clip", { { "clip_id", "clp-bass-2" } })) == "#7 removed clip clp-bass-2 from trk-bass");
 
     // With notes: write_clip's notices.
     CHECK (textOf (client.call ("add_clip", { { "track_id", "trk-bass" }, { "start", "13.1" }, { "notes", "@length 1bar\n\n1.1 C2 1/4 v100\n" } }))
-               .starts_with ("#6 added clip"));
+               .starts_with ("#8 added clip"));
 
     // Exactly one kind of content.
     CHECK (contains (textOf (client.call ("add_clip", { { "track_id", "trk-bass" }, { "start", "15.1" } })), "none was given"));

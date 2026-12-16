@@ -166,12 +166,13 @@ namespace
     }
 }
 
-std::string describeChanges (std::string_view sent, std::string_view stored)
+TextChanges describeChanges (std::string_view sent, std::string_view stored)
 {
     if (sent == stored)
         return {};
 
     std::vector<std::string> changes;
+    TextChanges result;
     const auto hadByteOrderMark = sent.starts_with (byteOrderMark);
 
     if (hadByteOrderMark)
@@ -209,31 +210,32 @@ std::string describeChanges (std::string_view sent, std::string_view stored)
     std::ranges::sort (sentSpacing);
     std::ranges::sort (storedSpacing);
 
-    if (sentSpacing != storedSpacing)
-        changes.push_back ("changed spacing (columns are fixed-width)");
-
-    // Where blank lines go can only be compared line for line when the content matches.
-    const auto blankLinesDiffer = sameTexts (sentContent, storedContent)
-                                    ? blankLineLayout (sentLines) != blankLineLayout (storedLines)
-                                    : sentLines.size() - sentContent.size() != storedLines.size() - storedContent.size();
-
-    if (blankLinesDiffer)
-        changes.push_back ("changed blank lines (one after @length and between bars)");
-
-    if (! sent.empty() && ! sent.ends_with ('\n'))
-        changes.push_back ("added the final newline");
-
-    if (sent.find ('\r') != std::string_view::npos)
-        changes.push_back ("changed line endings to LF");
-
-    if (hadByteOrderMark)
-        changes.push_back ("removed the byte order mark");
-
-    std::string summary;
+    // The layout: anything else in which the texts differ.
+    result.layout = sentSpacing != storedSpacing
+                 || (sameTexts (sentContent, storedContent) ? blankLineLayout (sentLines) != blankLineLayout (storedLines)
+                                                            : sentLines.size() - sentContent.size() != storedLines.size() - storedContent.size())
+                 || (! sent.empty() && ! sent.ends_with ('\n')) || sent.find ('\r') != std::string_view::npos || hadByteOrderMark;
 
     for (const auto& change : changes)
-        summary += (summary.empty() ? "" : "; ") + change;
+        result.content += (result.content.empty() ? "" : "; ") + change;
 
-    return summary;
+    // Texts that differ only where none of the above looks are still not the same.
+    if (result.content.empty() && ! result.layout)
+        result.layout = true;
+
+    return result;
+}
+
+std::string storedNotice (std::string_view sent, std::string_view stored)
+{
+    if (sent == stored)
+        return "Stored exactly as you sent it.";
+
+    const auto changes = describeChanges (sent, stored);
+
+    if (changes.content.empty())
+        return "Stored as you sent it, apart from layout (spacing, blank lines, line endings).";
+
+    return "Stored in canonical form, which differs from what you sent: " + changes.content + ". read_clip returns the stored text.";
 }
 }

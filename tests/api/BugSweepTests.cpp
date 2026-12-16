@@ -441,7 +441,7 @@ TEST_CASE ("area 4 #9: add_clip says how its text was stored, and names drum not
     // As write_clip says it.
     const auto added = connection.text ("add_clip", { { "track_id", "trk-bass" }, { "start", "5.1" }, { "notes", "@length 1bar\n1.1 C0 1/4 v100\n" } });
     CHECK (added.starts_with ("#1 added clip clp-bass-2 on trk-bass at 5.1 (1 note). Its notes are in clips/bass-2.notes\n"
-                              "Stored in canonical form, which differs from what you sent: changed spacing"));
+                              "Stored as you sent it, apart from layout (spacing, blank lines, line endings)."));
 
     // A copy onto a drums track, with a note its map doesn't name and its kit has no piece for.
     connection.text ("add_track", { { "type", "drums" }, { "name", "Drums" }, { "instrument", "hocket:drum-sampler" }, { "kit", "electronic" } });

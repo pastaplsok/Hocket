@@ -195,6 +195,7 @@ TEST_CASE ("lengths parse fractions, triplets and ticks")
     CHECK (length ("1/8") == 480);
     CHECK (length ("3/8") == 1440);
     CHECK (length ("1/1") == 3840);
+    CHECK (length ("3/2") == 5760);
     CHECK (length ("2/1") == 7680);
     CHECK (length ("1/8t") == 320);
     CHECK (length ("1/4t") == 640);
@@ -208,6 +209,7 @@ TEST_CASE ("lengths are written as the simplest fraction, then triplet, then tic
     CHECK (formatLength (1920) == "1/2");  // 2/4
     CHECK (formatLength (1440) == "3/8");
     CHECK (formatLength (3840) == "1/1");
+    CHECK (formatLength (5760) == "3/2"); // write_clip's description gives these three as written
     CHECK (formatLength (7680) == "2/1");
     CHECK (formatLength (60) == "1/64");
     CHECK (formatLength (300) == "5/64");
@@ -232,6 +234,7 @@ TEST_CASE ("invalid lengths explain what's wrong")
     CHECK (error ("eighth").find ("needs a '/'") != std::string::npos);
     CHECK (error ("1/x").find ("both sides of the '/'") != std::string::npos);
     CHECK (error ("1/7").find ("'250tk'") != std::string::npos);
+    CHECK (error ("whole").find ("'1/1' is a whole note, '3/2' one and a half, '2/1' two") != std::string::npos);
 }
 
 TEST_CASE ("velocities are v1 to v127")

@@ -5,6 +5,7 @@
 
 using namespace hocket;
 using api::describeChanges;
+using api::storedNotice;
 
 namespace
 {
@@ -16,10 +17,23 @@ namespace
         return notes::write (*parsed.clip);
     }
 
+    // The changes to the notes' lines, beyond layout.
     std::string changesFor (std::string_view sent)
     {
-        return describeChanges (sent, canonical (sent));
+        return describeChanges (sent, canonical (sent)).content;
     }
+
+    bool layoutChanged (std::string_view sent)
+    {
+        return describeChanges (sent, canonical (sent)).layout;
+    }
+
+    std::string noticeFor (std::string_view sent)
+    {
+        return storedNotice (sent, canonical (sent));
+    }
+
+    constexpr std::string_view layoutOnly = "Stored as you sent it, apart from layout (spacing, blank lines, line endings).";
 }
 
 TEST_CASE ("canonical text has no changes")
@@ -27,23 +41,30 @@ TEST_CASE ("canonical text has no changes")
     const std::string text = "@length 1bar\n\n1.1      C2    1/4   v100\n";
     REQUIRE (canonical (text) == text);
     CHECK (changesFor (text).empty());
+    CHECK_FALSE (layoutChanged (text));
+    CHECK (noticeFor (text) == "Stored exactly as you sent it.");
 }
 
-TEST_CASE ("spacing inside lines")
+TEST_CASE ("layout alone: spacing inside lines, blank lines, the final newline, line endings and the byte order mark")
 {
-    CHECK (changesFor ("@length 1bar\n\n1.1 C2 1/4 v100\n") == "changed spacing (columns are fixed-width)");
-    CHECK (changesFor ("@length 1bar\n\n1.1      C2    1/4   v100   \n") == "changed spacing (columns are fixed-width)");
-}
-
-TEST_CASE ("blank lines and the final newline")
-{
-    CHECK (changesFor ("@length 2bars\n\n1.1      C2    1/4   v100\n2.1      D2    1/4   v100")
-           == "changed blank lines (one after @length and between bars); added the final newline");
+    for (const auto* sent : { "@length 1bar\n\n1.1 C2 1/4 v100\n",
+                              "@length 1bar\n\n1.1      C2    1/4   v100   \n",
+                              "@length 2bars\n\n1.1      C2    1/4   v100\n2.1      D2    1/4   v100",
+                              "@length 1bar\n1.1      C2    1/4   v100\n\n\n",
+                              "\xEF\xBB\xBF@length 1bar\r\n\r\n1.1      C2    1/4   v100\r\n" })
+    {
+        CAPTURE (std::string (sent));
+        CHECK (changesFor (sent).empty());
+        CHECK (layoutChanged (sent));
+        CHECK (noticeFor (sent) == layoutOnly);
+    }
 }
 
 TEST_CASE ("lines in the wrong order")
 {
     CHECK (changesFor ("@length 1bar\n\n1.2      D2    1/4   v100\n1.1      C2    1/4   v100\n") == "sorted the lines by position");
+    CHECK (noticeFor ("@length 1bar\n\n1.2      D2    1/4   v100\n1.1      C2    1/4   v100\n")
+           == "Stored in canonical form, which differs from what you sent: sorted the lines by position. read_clip returns the stored text.");
 }
 
 TEST_CASE ("rewritten lines say what they became")
@@ -54,14 +75,19 @@ TEST_CASE ("rewritten lines say what they became")
            == "rewrote 2 lines as one: `1.1 C3 1/2 v80`, `1.1 E3 1/2 v80` became `1.1      [C3 E3]  1/2   v80`");
 }
 
-TEST_CASE ("a missing @length line is added")
+TEST_CASE ("changes to the notes leave out the layout's")
 {
-    CHECK (changesFor ("1.1      C2    1/4   v100\n") == "added `@length 1bar`; changed blank lines (one after @length and between bars)");
+    // Out of order, spaced and blank-lined anyhow, no final newline: only the order is said.
+    const std::string sent = "@length 1bar\n1.2 D2 1/4 v100\n\n\n1.1 C2 1/4 v100";
+    CHECK (changesFor (sent) == "sorted the lines by position");
+    CHECK (layoutChanged (sent));
+    CHECK (noticeFor (sent) == "Stored in canonical form, which differs from what you sent: sorted the lines by position. read_clip returns the stored text.");
 }
 
-TEST_CASE ("line endings and the byte order mark")
+TEST_CASE ("a missing @length line is added")
 {
-    CHECK (changesFor ("\xEF\xBB\xBF@length 1bar\r\n\r\n1.1      C2    1/4   v100\r\n") == "changed line endings to LF; removed the byte order mark");
+    CHECK (changesFor ("1.1      C2    1/4   v100\n") == "added `@length 1bar`");
+    CHECK (layoutChanged ("1.1      C2    1/4   v100\n"));
 }
 
 TEST_CASE ("a summary lists at most three examples")

@@ -34,3 +34,20 @@ Each item: what happened, and what would have helped.
 
 - **None for the tools.** The descriptions, results and errors were enough for everything the song needed.
 - Noted for honesty: reading part 5's brief in PROGRESS.md, the read ran on into the first lines of "What exists" (`src/core`: the `.notes` model, drum maps, units, the command bus). Nothing there says how to call a tool, and nothing from it was used.
+
+## What became of it
+
+Decided with Lee on 2026-12-15 (step 11, part 6). Changed now, in the tools:
+
+- **`save`'s wording:** "Save when the user asks you to, or at points the user has agreed are worth keeping."
+- **`write_clip`'s description** gives lengths of a whole note or more (`1/1`, `3/2`, `2/1`), and two lines at one position with different velocities (`1.1 kick 1/16 v120` and `1.1 hat-closed 1/16 v55`).
+- **The canonical-form notice** lists only changes to the notes' lines (rewritten, added, dropped, sorted). When only the layout differs it says so in a clause: "Stored as you sent it, apart from layout (spacing, blank lines, line endings)."
+- **The overview** shows clips linked by a file as one line for the file, with each clip's ID and start, in the place of the first.
+- And, from the session's record rather than this note: **`--play`'s exit report** says how long it ran.
+
+To plan with the milestone that owns each (PROGRESS.md, Loose ends; SPEC §10.1):
+
+- **Milestone 2:** copying a section in one call, and markers.
+- **Milestone 4:** a kit's piece names before a track uses it; what the synth patch and a kit's pieces sound like.
+- **Milestone 5:** levels per track, or over the last pass.
+- **Milestone 8:** something to listen with.

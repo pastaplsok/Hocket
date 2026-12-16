@@ -89,6 +89,70 @@ namespace
         return "clips/" + (clipId.starts_with ("clp-") ? clipId.substr (4) : clipId) + ".notes";
     }
 
+    // A track's clips in the overview, in song order (SPEC §6.4). A clip of its
+    // own file is a line of its own; clips linked by a file are one line for
+    // the file, in the place of the first, with each clip's ID and start, and
+    // the file's clips on other tracks after "also":
+    //   - clip clp-outro: 57.1 to 65.1 (@length 8bars), 30 notes
+    //   - clips/bass.notes (@length 1bar, 1 note), linked: clp-bass at 1.1, clp-bass-2 at 3.1; also clp-lead on trk-lead
+    std::string clipLines (const project::Project& project, const project::Track& track)
+    {
+        std::vector<const project::Clip*> clips;
+
+        for (const auto& clip : track.clips)
+            clips.push_back (&clip);
+
+        std::ranges::stable_sort (clips, {}, &project::Clip::start);
+        std::string text;
+
+        for (const auto* clip : clips)
+        {
+            const auto& content = project::notesOf (project, *clip);
+            const auto sharing = project::clipsUsing (project, clip->file);
+
+            if (sharing.size() <= 1)
+            {
+                text += "  - clip " + clip->id + ": " + position (project, clip->start) + " to " + position (project, project::clipEnd (project, *clip))
+                      + " (@length " + lengthText (content.lengthInBars) + "), " + countText (content.notes.size(), "note")
+                      + (clip->file == impliedFile (clip->id) ? std::string() : ", file " + clip->file) + "\n";
+                continue;
+            }
+
+            // A linked file's line comes in the place of its first clip on this track.
+            if (*std::ranges::find_if (clips, [clip] (const project::Clip* other) { return other->file == clip->file; }) != clip)
+                continue;
+
+            std::string here;
+
+            for (const auto* other : clips)
+                if (other->file == clip->file)
+                    here += (here.empty() ? "" : ", ") + other->id + " at " + position (project, other->start);
+
+            // The file's clips on other tracks, in display order.
+            std::string elsewhere;
+
+            for (const auto& otherTrack : project.tracks)
+            {
+                if (&otherTrack == &track)
+                    continue;
+
+                std::string ids;
+
+                for (const auto* other : sharing)
+                    if (std::ranges::any_of (otherTrack.clips, [other] (const project::Clip& c) { return &c == other; }))
+                        ids += (ids.empty() ? "" : ", ") + other->id;
+
+                if (! ids.empty())
+                    elsewhere += (elsewhere.empty() ? "; also " : ", and ") + ids + " on " + otherTrack.id;
+            }
+
+            text += "  - " + clip->file + " (@length " + lengthText (content.lengthInBars) + ", " + countText (content.notes.size(), "note")
+                  + "), linked: " + here + elsewhere + "\n";
+        }
+
+        return text;
+    }
+
     //==============================================================================
     // A drum map as the overview shows it, and set_track's drum_map takes it
     // (SPEC §6.4): "standard", "standard, rim=37, -cabasa", or listed whole
@@ -651,23 +715,7 @@ namespace
             if (track.clips.empty())
                 text += "  - no clips\n";
 
-            // In song order, as project.json's canonical form has them (SPEC §4.4).
-            std::vector<const project::Clip*> clips;
-
-            for (const auto& clip : track.clips)
-                clips.push_back (&clip);
-
-            std::ranges::stable_sort (clips, {}, &project::Clip::start);
-
-            for (const auto* clip : clips)
-            {
-                const auto& content = project::notesOf (project, *clip);
-                const auto linked = linkedText (project, *clip);
-
-                text += "  - clip " + clip->id + ": " + position (project, clip->start) + " to " + position (project, project::clipEnd (project, *clip))
-                      + " (@length " + lengthText (content.lengthInBars) + "), " + countText (content.notes.size(), "note")
-                      + (linked.empty() && clip->file == impliedFile (clip->id) ? std::string() : ", file " + clip->file + linked) + "\n";
-            }
+            text += clipLines (project, track);
         }
 
         if (! kitsInUse.empty())
@@ -869,11 +917,8 @@ namespace
         const project::Track* track = nullptr;
         const auto& content = project::notesOf (project, *project::findClip (project, clipId, &track));
         const auto stored = notes::write (content, project.meter, project::drumMapOf (*track));
-        const auto changes = describeChanges (sent, stored);
 
-        return clipWritten (call, result, clipId,
-                            changes.empty() ? "Stored exactly as you sent it."
-                                            : "Stored in canonical form, which differs from what you sent: " + changes + ". read_clip returns the stored text.");
+        return clipWritten (call, result, clipId, storedNotice (sent, stored));
     }
 
     ToolResult patchClip (const Call& call)
@@ -991,11 +1036,7 @@ namespace
         std::string stored;
 
         if (const auto sent = optionalString (arguments, "notes"))
-        {
-            const auto changes = describeChanges (*sent, notes::write (project::notesOf (project, *added), project.meter, project::drumMapOf (*track)));
-            stored = changes.empty() ? "Stored exactly as you sent it."
-                                     : "Stored in canonical form, which differs from what you sent: " + changes + ". read_clip returns the stored text.";
-        }
+            stored = storedNotice (*sent, notes::write (project::notesOf (project, *added), project.meter, project::drumMapOf (*track)));
 
         return clipWritten (call, result, added->id, stored);
     }
@@ -1389,8 +1430,9 @@ namespace
         Tool { "get_project_overview", true,
                "Summarizes the project open in Hocket: tempo, time signature and song length; the transport and the output level, as "
                "transport with no arguments gives them; every track with its mix, devices, drum map (as changes to the standard one in "
-               "write_clip's description, in set_track's drum_map form) and clips (IDs, positions, lengths, note counts, links; a clip's file "
-               "only when it isn't the one its ID implies, clp-verse -> clips/verse.notes); the drum kits in use, with the names each plays, "
+               "write_clip's description, in set_track's drum_map form) and clips in song order (IDs, positions, lengths, note counts; a "
+               "clip's file only when it isn't the one its ID implies, clp-verse -> clips/verse.notes; clips linked by sharing a file as one "
+               "line for the file, with each clip's ID and start); the drum kits in use, with the names each plays, "
                "and those installed; the latest history entry, any open transaction, and whether anything is unsaved. Start here: the other "
                "tools take the IDs it lists.",
                noArguments,
@@ -1429,10 +1471,12 @@ namespace
                "every note the map names by its name, and other notes by note name. The result lists the clip's notes that the "
                "track's kit has no piece for, which are silent. A drums track starts with the standard drum map, and "
                "get_project_overview shows how each track's map differs from it: {standard}.\n"
-               "- length: a fraction of a whole note (1/4, 1/8, 3/16), a triplet (1/8t), or ticks (250tk). On a drum "
-               "kit, length doesn't change the sound: each hit plays its sample to the end, unless the kit's choke "
-               "groups cut it (a closed hat cuts an open one), so write 1/16.\n"
+               "- length: a fraction of a whole note (1/4, 1/8, 3/16; 1/1 is a whole note, 3/2 one and a half, 2/1 two), a "
+               "triplet (1/8t), or ticks (250tk). On a drum kit, length doesn't change the sound: each hit plays its sample to "
+               "the end, unless the kit's choke groups cut it (a closed hat cuts an open one), so write 1/16.\n"
                "- velocity: v1 to v127, required on every line.\n"
+               "- Notes at one position with different velocities go on lines of their own, e.g. \"1.1 kick 1/16 v120\" and "
+               "\"1.1 hat-closed 1/16 v55\": a chord's notes share one length and velocity.\n"
                "- # starts a comment, kept as written.\n"
                "Clips linked to this one share its .notes file, so they change too; the result names them. To resize the clip, "
                "change @length; a shorter one must leave out the notes past its new end. A clip, and the whole song, is at most "
@@ -1697,7 +1741,8 @@ namespace
                rollback },
 
         Tool { "save", false,
-               "Saves the project to its folder. Save when the user asks you to. Every save keeps the version it replaces as a "
+               "Saves the project to its folder. Save when the user asks you to, or at points the user has agreed are worth "
+               "keeping. Every save keeps the version it replaces as a "
                "kept save, so nothing saved is lost. If a file changed outside Hocket since Hocket last read or wrote it, save "
                "refuses and names it: ask the user, and pass overwrite only if they say to save over it; what was on disk is "
                "kept first.",
