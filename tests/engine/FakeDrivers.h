@@ -28,6 +28,7 @@ namespace hocket::testing
         juce::String failsToOpen;    // the error it opens with, if any
         double defaultRate = 0.0;    // what it runs at before it's asked; 0: the first rate offered
         int defaultSize = 0;         // its preferred buffer size; 0: the first size offered
+        juce::StringArray outputs { "Left", "Right" }; // its output channels' names
     };
 
     // A device that never makes a sound, and plays a block when a test asks.
@@ -45,7 +46,7 @@ namespace hocket::testing
             deleted.push_back (getName());
         }
 
-        juce::StringArray getOutputChannelNames() override { return { "Left", "Right" }; }
+        juce::StringArray getOutputChannelNames() override { return offered.outputs; }
         juce::StringArray getInputChannelNames() override { return {}; }
         juce::Array<double> getAvailableSampleRates() override { return offered.sampleRates; }
         juce::Array<int> getAvailableBufferSizes() override { return offered.bufferSizes; }
@@ -106,11 +107,11 @@ namespace hocket::testing
         // One block through whatever the device manager has started on it.
         void playBlock()
         {
-            juce::AudioBuffer<float> buffer (2, blockSize);
+            juce::AudioBuffer<float> buffer (offered.outputs.size(), blockSize);
             buffer.clear();
 
             if (callback != nullptr)
-                callback->audioDeviceIOCallbackWithContext (nullptr, 0, buffer.getArrayOfWritePointers(), 2, blockSize, {});
+                callback->audioDeviceIOCallbackWithContext (nullptr, 0, buffer.getArrayOfWritePointers(), buffer.getNumChannels(), blockSize, {});
         }
 
     private:

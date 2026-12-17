@@ -11,6 +11,7 @@
 
 #include <doctest/doctest.h>
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -61,6 +62,27 @@ namespace
         return xml;
     }
 
+    // Tracktion's layout of a driver's outputs (an AUDIODEVICE_LAYOUT's state):
+    // which are on, and how they're paired. Here two pairs, the second off.
+    const juce::String secondPairOff = R"({"inputs": [], "outputs": [)"
+                                       R"({"enabled": true, "channels": [{"index": 0, "type": "L"}, {"index": 1, "type": "R"}]}, )"
+                                       R"({"enabled": false, "channels": [{"index": 2, "type": "L"}, {"index": 3, "type": "R"}]}]})";
+
+    // Which of a stored layout's outputs are on: "on, off".
+    juce::String outputsOn (const juce::XmlElement* layout)
+    {
+        if (layout == nullptr)
+            return "(nothing)";
+
+        juce::StringArray on;
+
+        if (const auto* outputs = juce::JSON::parse (layout->getStringAttribute ("state"))["outputs"].getArray())
+            for (const auto& output : *outputs)
+                on.add (static_cast<bool> (output["enabled"]) ? "on" : "off");
+
+        return on.joinIntoString (", ");
+    }
+
     struct Started
     {
         std::string error;                    // what openPlayDevice returned
@@ -71,21 +93,33 @@ namespace
         int size = 0;
         std::vector<juce::String> made;       // every device made, as "<driver>: <device>", in order
         std::vector<juce::String> opened;     // every successful open, the same way
+        std::vector<juce::String> outputs;    // Tracktion's outputs afterwards, as "<name> (on)" or "(off)"
         std::unique_ptr<juce::XmlElement> savedAfter; // Settings.xml's device setup afterwards
+        std::map<juce::String, juce::String> layoutsAfter; // Settings.xml's layout of each driver's outputs afterwards (outputsOn)
         bool midiOpened = false;              // a real MIDI device was touched: never
     };
 
-    // --play's start, as hocket-headless runs it, up to "Playing on ...".
-    Started start (const engine::DeviceChoice& choice, const juce::XmlElement* savedSetup, const Laptop& laptop = {})
+    // --play's start, as hocket-headless runs it, up to "Playing on ...", with
+    // the device setup and the drivers' layouts (driver -> state) saved before.
+    Started start (const engine::DeviceChoice& choice, const juce::XmlElement* savedSetup, const Laptop& laptop = {},
+                   const std::map<juce::String, juce::String>& savedLayouts = {})
     {
         const TemporaryFolder folder ("hocket-device-start " + unicodeName);
         const juce::File prefs (juce::String::fromUTF8 (utf8FromPath (folder.path).c_str()));
         Started started;
 
-        if (savedSetup != nullptr)
         {
             engine::PlayStorage writer ("Hocket tests", prefs);
-            writer.setXmlProperty (tracktion::SettingID::audio_device_setup, *savedSetup);
+
+            if (savedSetup != nullptr)
+                writer.setXmlProperty (tracktion::SettingID::audio_device_setup, *savedSetup);
+
+            for (const auto& [driver, state] : savedLayouts)
+            {
+                juce::XmlElement layout ("AUDIODEVICE_LAYOUT");
+                layout.setAttribute ("state", state);
+                writer.setXmlPropertyItem (tracktion::SettingID::audiosettings, driver, layout);
+            }
         }
 
         {
@@ -118,19 +152,22 @@ namespace
                 started.madeBeforeSaying = ! windows.createdDevices.empty() || ! asio.createdDevices.empty();
             });
 
-            if (started.error.empty())
-            {
-                // As --play does next: Tracktion catches up with the device.
-                devices.dispatchPendingMessages();
-                tracktionEngine.getDeviceManager().dispatchPendingUpdates();
+            // As --play does next: Tracktion catches up with the device, and
+            // saves it. After a failure --play stops at once, but a GUI would
+            // carry on, so the messages are let in then too: what Tracktion
+            // saves then is what the hold on its saves is for.
+            devices.dispatchPendingMessages();
+            tracktionEngine.getDeviceManager().dispatchPendingUpdates();
 
-                if (auto* device = devices.getCurrentAudioDevice())
-                {
-                    started.playing = device->getTypeName() + ": " + device->getName();
-                    started.rate = device->getCurrentSampleRate();
-                    started.size = device->getCurrentBufferSizeSamples();
-                }
+            if (auto* device = devices.getCurrentAudioDevice(); device != nullptr && started.error.empty())
+            {
+                started.playing = device->getTypeName() + ": " + device->getName();
+                started.rate = device->getCurrentSampleRate();
+                started.size = device->getCurrentBufferSizeSamples();
             }
+
+            for (auto* output : tracktionEngine.getDeviceManager().getWaveOutputDevices())
+                started.outputs.push_back (output->getName() + (output->isEnabled() ? " (on)" : " (off)"));
 
             record();
             started.midiOpened = tracktionEngine.getDeviceManager().getNumMidiOutDevices() > 0
@@ -139,6 +176,10 @@ namespace
 
         engine::PlayStorage reader ("Hocket tests", prefs);
         started.savedAfter = reader.getXmlProperty (tracktion::SettingID::audio_device_setup);
+
+        for (const juce::String driver : { "Windows Audio", "ASIO" })
+            started.layoutsAfter[driver] = outputsOn (reader.getXmlPropertyItem (tracktion::SettingID::audiosettings, driver).get());
+
         return started;
     }
 
@@ -234,6 +275,40 @@ TEST_CASE ("--play naming ASIO4ALL, saved at 1024 samples, keeps 1024 (it buzzes
 }
 
 //==============================================================================
+// Tracktion's saves while a device named opens are held (PlayStorage), since
+// it would save its setup with no device in it; then let go (the second cold
+// review: no test could tell either way).
+TEST_CASE ("--play saves a device named in place of the one used last time, once it's open")
+{
+    // A hold never let go would leave the ASUS output saved.
+    const auto asus = saved ("Windows Audio", "ASUS Output", 44100.0, 1024);
+    const auto started = start ({ "ASIO", "FL Studio ASIO" }, asus.get());
+
+    REQUIRE (started.error.empty());
+    CHECK (started.playing == "ASIO: FL Studio ASIO");
+    CHECK (savedDevice (started) == "ASIO: FL Studio ASIO, 44100 Hz, 1024 samples");
+}
+
+TEST_CASE ("--play naming a device keeps its driver's layout, the outputs turned off there still off" * doctest::should_fail())
+{
+    // Tracktion keeps a layout of each driver's outputs in Settings.xml: which
+    // are on, and how they're paired. Initialised with no device, its list of
+    // outputs is empty when the device named opens, and its first save would
+    // write that over the stored one (the second cold review, finding 1).
+    Laptop laptop;
+    laptop.windows[1].outputs = { "Out 1", "Out 2", "Out 3", "Out 4" };
+    const auto asus = saved ("Windows Audio", "ASUS Output", 44100.0, 1024);
+    const auto started = start ({ "Windows Audio", "ASUS Output" }, asus.get(), laptop, { { "Windows Audio", secondPairOff } });
+
+    REQUIRE (started.error.empty());
+    REQUIRE (started.outputs.size() == 2);
+    CHECK (started.outputs[0].endsWith (" (on)"));
+    CHECK (started.outputs[1].endsWith (" (off)"));
+    CHECK (started.layoutsAfter.at ("Windows Audio") == "on, off");
+    CHECK (started.made == Names { "Windows Audio: ASUS Output" });
+}
+
+//==============================================================================
 TEST_CASE ("--play makes a working device named once, opens it once, and says so before making anything")
 {
     const auto fl = saved ("ASIO", "FL Studio ASIO", 44100.0, 256);
@@ -249,7 +324,9 @@ TEST_CASE ("--play makes a working device named once, opens it once, and says so
 TEST_CASE ("--play's device named that fails to open: its error, nothing else made, and Settings.xml as it was")
 {
     // An ASIO driver whose device is missing: the fallback to the driver's
-    // default would load ASIO4ALL, another driver.
+    // default would load ASIO4ALL, another driver. Tracktion's messages are let
+    // in after the failure (start), and without the hold on its saves it would
+    // then save the ASIO driver with no device.
     Laptop laptop;
     laptop.asio[1].failsToOpen = "Device didn't start correctly";
     const auto asus = saved ("Windows Audio", "ASUS Output", 48000.0, 480);
