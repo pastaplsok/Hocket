@@ -74,22 +74,6 @@ namespace
         return content;
     }
 
-    // How many blank lines come before each content line, and after the last.
-    std::vector<int> blankLineLayout (const std::vector<Line>& lines)
-    {
-        std::vector<int> layout { 0 };
-
-        for (const auto& line : lines)
-        {
-            if (line.normalized.empty())
-                ++layout.back();
-            else
-                layout.push_back (0);
-        }
-
-        return layout;
-    }
-
     struct Matched
     {
         std::vector<const Line*> common; // in this text's order
@@ -166,13 +150,12 @@ namespace
     }
 }
 
-TextChanges describeChanges (std::string_view sent, std::string_view stored)
+std::string describeChanges (std::string_view sent, std::string_view stored)
 {
     if (sent == stored)
         return {};
 
     std::vector<std::string> changes;
-    TextChanges result;
     const auto hadByteOrderMark = sent.starts_with (byteOrderMark);
 
     if (hadByteOrderMark)
@@ -198,32 +181,14 @@ TextChanges describeChanges (std::string_view sent, std::string_view stored)
     if (! sameTexts (fromSent.common, fromStored.common))
         changes.push_back ("sorted the lines by position");
 
-    // Lines that match apart from spacing.
-    std::vector<std::string> sentSpacing, storedSpacing;
-
-    for (const auto* line : fromSent.common)
-        sentSpacing.push_back (line->text);
-
-    for (const auto* line : fromStored.common)
-        storedSpacing.push_back (line->text);
-
-    std::ranges::sort (sentSpacing);
-    std::ranges::sort (storedSpacing);
-
-    // The layout: anything else in which the texts differ.
-    result.layout = sentSpacing != storedSpacing
-                 || (sameTexts (sentContent, storedContent) ? blankLineLayout (sentLines) != blankLineLayout (storedLines)
-                                                            : sentLines.size() - sentContent.size() != storedLines.size() - storedContent.size())
-                 || (! sent.empty() && ! sent.ends_with ('\n')) || sent.find ('\r') != std::string_view::npos || hadByteOrderMark;
+    // Anything else (spacing, blank lines, the final newline, line endings, a
+    // byte order mark) is layout, which isn't listed (step 11, part 6).
+    std::string summary;
 
     for (const auto& change : changes)
-        result.content += (result.content.empty() ? "" : "; ") + change;
+        summary += (summary.empty() ? "" : "; ") + change;
 
-    // Texts that differ only where none of the above looks are still not the same.
-    if (result.content.empty() && ! result.layout)
-        result.layout = true;
-
-    return result;
+    return summary;
 }
 
 std::string storedNotice (std::string_view sent, std::string_view stored)
@@ -233,9 +198,9 @@ std::string storedNotice (std::string_view sent, std::string_view stored)
 
     const auto changes = describeChanges (sent, stored);
 
-    if (changes.content.empty())
+    if (changes.empty())
         return "Stored as you sent it, apart from layout (spacing, blank lines, line endings).";
 
-    return "Stored in canonical form, which differs from what you sent: " + changes.content + ". read_clip returns the stored text.";
+    return "Stored in canonical form, which differs from what you sent: " + changes + ". read_clip returns the stored text.";
 }
 }

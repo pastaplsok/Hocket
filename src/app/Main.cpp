@@ -20,6 +20,7 @@
 #include "core/units/Units.h"
 #include "engine/EditSync.h"
 #include "engine/MasterOutput.h"
+#include "engine/PlayDevice.h"
 #include "engine/PlaybackDevice.h"
 #include "engine/kits/KitLibrary.h"
 #include "platform/Platform.h"
@@ -62,24 +63,6 @@ namespace
     {
         bool shouldOpenAudioInputByDefault() override { return false; }
         bool autoInitialiseDeviceManager() override { return false; }
-    };
-
-    // Tracktion's settings (%APPDATA%\Hocket\Settings.xml), except that the
-    // device manager, when it opens the device saved last time, can be given
-    // another setup in its place, once: the device --play was asked for.
-    struct PlayStorage final : tracktion::PropertyStorage
-    {
-        using PropertyStorage::PropertyStorage;
-
-        std::unique_ptr<juce::XmlElement> startingSetup;
-
-        std::unique_ptr<juce::XmlElement> getXmlProperty (tracktion::SettingID setting) override
-        {
-            if (setting == tracktion::SettingID::audio_device_setup && startingSetup != nullptr)
-                return std::move (startingSetup);
-
-            return PropertyStorage::getXmlProperty (setting);
-        }
     };
 
     void printUsage (std::ostream& out)
@@ -674,30 +657,16 @@ namespace
         };
 
         // Tracktion keeps its settings in %APPDATA%\Hocket\Settings.xml.
-        auto storage = std::make_unique<PlayStorage> ("Hocket");
+        auto storage = std::make_unique<hocket::engine::PlayStorage> ("Hocket");
         auto& playStorage = *storage;
         tracktion::Engine engine { std::move (storage), nullptr, std::make_unique<PlayBehaviour>() };
         auto& devices = engine.getDeviceManager().deviceManager;
 
-        // The device to open: the one named, or the one used last time, or
-        // the system default, found by name without opening any. Said before
-        // it's opened, so a driver that hangs there shows where.
-        const auto saved = playStorage.getXmlProperty (tracktion::SettingID::audio_device_setup);
-        auto starting = hocket::engine::startingDevice (devices, options.device, saved.get());
+        // The device named, or the one used last time, or the system default,
+        // said before it's opened, so a driver that hangs there shows where.
+        const auto say = [] (const std::string& line) { std::cout << line << std::endl; };
 
-        if (! starting.error.empty())
-        {
-            std::cerr << starting.error << "\n";
-            return 1;
-        }
-
-        std::cout << "Opening " << starting.description << " ..." << std::endl;
-        playStorage.startingSetup = std::move (starting.setup);
-        engine.getDeviceManager().initialise (0, tracktion::DeviceManager::defaultNumChannelsToOpen);
-
-        // Then the rate and size asked for; and a device named that didn't open
-        // above (Tracktion opens the default instead) is tried again, for its error.
-        if (const auto error = hocket::engine::openDevice (devices, options.device); ! error.empty())
+        if (const auto error = hocket::engine::openPlayDevice (engine, playStorage, options.device, say); ! error.empty())
         {
             std::cerr << error << "\n";
             return 1;

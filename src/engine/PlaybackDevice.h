@@ -44,10 +44,22 @@ namespace hocket::engine
     // whose device is unplugged can hang there, before Ctrl+C is heard.
     struct StartingDevice
     {
-        // For Tracktion's device manager to open in place of the saved setup:
-        // the saved one with the device named put in. Null: the saved one as
-        // it is, or the default when nothing was saved.
+        // For Tracktion's device manager to initialise with, in place of the
+        // saved setup. With a device named: the saved setup (MIDI inputs and
+        // all) with no device in it, on the named device's driver, so that
+        // Tracktion opens nothing, and openStartingDevice opens the device
+        // itself. Null: the saved setup as it is, or the default when nothing
+        // was saved, which Tracktion opens.
         std::unique_ptr<juce::XmlElement> setup;
+
+        // The device named, by --driver or --device; empty when none was.
+        juce::String driver, device;
+
+        // What the device named is asked for: the saved rate and size, as
+        // --play asked a device it switched to before the fix (the cold
+        // review's finding 1); 0 when nothing was saved, for the device's own.
+        double sampleRate = 0.0;
+        int bufferSize = 0;
 
         // For "Opening <description> ...": "ASIO: FL Studio ASIO", "ASIO:
         // FL Studio ASIO (the device used last time)", or "the system's
@@ -59,6 +71,14 @@ namespace hocket::engine
     };
 
     StartingDevice startingDevice (juce::AudioDeviceManager& devices, const DeviceChoice& choice, const juce::XmlElement* saved);
+
+    // Opens the device named in `starting`, on a device manager initialised
+    // with its setup, at the rate and size it asks for or the nearest the
+    // device offers. With no fallback: if it doesn't open, the error (as
+    // openDevice gives it, with the driver's other outputs), and no other
+    // device is made, so no other driver loaded (the cold review's finding 2).
+    // Nothing to do, and no error, when no device was named.
+    std::string openStartingDevice (juce::AudioDeviceManager& devices, const StartingDevice& starting);
 
     // For --play when no device opened by itself (the one used last time, then
     // its driver's default): what to try, the driver's outputs with a line of

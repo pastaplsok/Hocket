@@ -17,6 +17,8 @@ add_library(hocket_engine STATIC
     mix/GainStagePlugin.h
     PlaybackDevice.cpp
     PlaybackDevice.h
+    PlayDevice.cpp
+    PlayDevice.h
     kits/KitLibrary.cpp
     kits/KitLibrary.h
     kits/SampleRateConversion.cpp
