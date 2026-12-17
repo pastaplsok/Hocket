@@ -8,7 +8,7 @@ All source dependencies are git submodules under `external/`, each pinned to an 
 |---|---|---|---|
 | [JUCE](https://github.com/juce-framework/JUCE) | `7ff644f65d7daa1428c34b9738ebb5c449dc9172` (develop, after 9.0.4) | AGPLv3 | engine, app |
 | [Tracktion Engine](https://github.com/Tracktion/tracktion_engine), from [Hocket's fork](https://github.com/pastaplsok/tracktion_engine) | `3221c531cf6a48a2f0b57d7d25cbd70df9c0f515`: upstream develop at `a5e44996f5f` (3.5.0) plus one fix (below) | GPLv3 (the fork is public) | engine |
-| [IXWebSocket](https://github.com/machinezone/IXWebSocket) | `v12.1.0` | BSD-3-Clause | API server and client (hocket-mcp, hocket-stress) |
+| [IXWebSocket](https://github.com/machinezone/IXWebSocket), from [Hocket's fork](https://github.com/pastaplsok/IXWebSocket) | `ac82be30102366508bc756c2fa8ca86fd6240e12`: upstream `v12.1.0` (`bf7ad53c`) plus one fix (below) | BSD-3-Clause (the fork is public) | API server and client (hocket-mcp, hocket-stress) |
 | [nlohmann/json](https://github.com/nlohmann/json) | `v3.12.0` | MIT | core, API, MCP bridge, stress client |
 | [doctest](https://github.com/doctest/doctest) | `v2.5.3` | MIT | tests |
 
@@ -51,6 +51,19 @@ Moving to a newer upstream Tracktion (the 3.5.0 tag when it exists, or later), i
    - **Then run, against the new version,** the mixed-batch sequences ("sync: random batches of commands inside one audio block", `StructureSyncTests.cpp`), the random sequences during playback, which check for stuck notes (`StuckNotes`, `checkNoneStuck`), and the review's tests in `BugSweepTests.cpp` ("review"). To see whether the gate is still needed: in a copy of `EditSync.cpp` built outside the repo, have `lastBuildHasPlayed` always return true (docs/gotchas.md, "Throwaway tests"); while upstream builds over unplayed graphs as it does now, the mixed batches and the stress test "bursts of changes inside one audio block" leave notes on.
 7. **JUCE:** move `external/JUCE` to the new Tracktion's `modules/juce` pin (the JUCE pin note, above).
 8. **Check:** run the whole test suite. The engine stress tests fail on a dropped block or a stuck note. Then run `Run-Acceptance.ps1`, with `-FreshClone` if the submodule URL changed. Update this file and PROGRESS.md.
+
+## IXWebSocket: Hocket's fork
+
+**The fork.** The submodule comes from Hocket's fork, `pastaplsok/IXWebSocket`, branch `hocket-v12.1.0`: upstream's `v12.1.0` (`bf7ad53c`), plus one commit, "Guard the message callback: set on one thread, called on another". Without it, the API server could end Hocket with `std::terminate` as it stops: `WebSocketServer::stop()` closes each connection from the stopping thread while a connection's own thread, its client gone, empties the message callback that the close then calls (`std::bad_function_call`, out of `api::Server::~Server`). Found by step 11's final runs, as an intermittent crash of `hocket_api_tests` (PROGRESS.md, step 11, "The final runs"); `tests/api/SweepReviewTests.cpp`, "the server stopped just as its connections end, 200 times", crashes within a few rounds without it.
+- The fix: `WebSocket::_onMessageCallback` has a mutex of its own. `setOnMessageCallback` and `isOnMessageCallbackRegistered` take it, and every call goes through `invokeOnMessageCallback`, which copies the callback under the lock and calls the copy with the lock released, skipping an empty one.
+- Upstream's `master` didn't have a fix when the fork was made (2026-12-17, at `270cd209`, after v13.0.0).
+- The fork is kept long-term, public, and nothing is sent upstream, as with Tracktion's fork (Lee, 2026-12-17; PROGRESS.md: Known upstream issues). BSD-3-Clause asks nothing more of a modified copy than its notice, which the fork keeps.
+
+### Updating IXWebSocket
+1. **The callback: did upstream fix it on its own?** In `ixwebsocket/IXWebSocket.cpp`, check whether `_onMessageCallback` is still set (`setOnMessageCallback`) and called (the close callback set in `WebSocket`'s constructor, among others) with nothing guarding it, and whether `WebSocketServer::handleUpgrade` (`IXWebSocketServer.cpp`) still empties it as a connection ends.
+   - **Fixed upstream:** point the submodule back at upstream. Set the URL in `.gitmodules` to `https://github.com/machinezone/IXWebSocket.git`, run `git submodule sync`, and pin the new upstream commit.
+   - **Not fixed:** in the fork, rebase the one commit onto the new upstream version, push it as a new branch named after it (`hocket-v13.0.0`, say), and pin that. Leave the old branch in place, so older Hocket commits can still fetch their pin. Keep the fix's shape if the rebase conflicts: every call through a copy taken under the lock, never made with it held, an empty one skipped.
+2. **Check:** run the whole test suite, with "the server stopped just as its connections end" among the API tests, then `Run-Acceptance.ps1`, with `-FreshClone` if the submodule URL changed. Update this file and PROGRESS.md.
 
 ## Bundled inside Tracktion Engine
 

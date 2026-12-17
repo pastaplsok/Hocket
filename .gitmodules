@@ -6,7 +6,7 @@
 	url = https://github.com/pastaplsok/tracktion_engine.git
 [submodule "external/IXWebSocket"]
 	path = external/IXWebSocket
-	url = https://github.com/machinezone/IXWebSocket.git
+	url = https://github.com/pastaplsok/IXWebSocket.git
 [submodule "external/json"]
 	path = external/json
 	url = https://github.com/nlohmann/json.git

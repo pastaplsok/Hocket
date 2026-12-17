@@ -516,7 +516,7 @@ TEST_CASE ("review #7: only a few connections may wait to say hello at once; mor
 // connection ended, emptied the message callback that the close then called:
 // std::bad_function_call out of Server::~Server. About 1 run in 10 of that test.
 
-TEST_CASE ("the server stopped just as its connections end, 200 times: no std::terminate" * doctest::skip())
+TEST_CASE ("the server stopped just as its connections end, 200 times: no std::terminate")
 {
     for (int round = 0; round < 200; ++round)
     {
