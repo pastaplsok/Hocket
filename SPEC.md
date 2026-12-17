@@ -2,7 +2,7 @@
 
 > **Hocket** (n.): a medieval technique where one melody is split between two voices, each playing while the other rests. Two players building one line together.
 
-> Status: **Draft v0.36** — 2026-12-17
+> Status: **Draft v0.35** — 2026-12-05
 > Authors: Lee + Claude
 > Sections marked **TBD** are still open and will be filled in as design discussions continue.
 
@@ -638,7 +638,7 @@ Milestone 0 `project.json` subset: §4.4. Milestone 0 `.notes` subset: note line
 Not in v1: an installer, and a public release.
 
 **Milestones** (agreed 2026-11-06). Nine milestones, each ending in something Lee can hear or use, checked the way Milestone 0 was. Milestone 1 grows the model without a GUI, and Milestone 2 puts a window on it. From then on, each feature arrives through every layer at once: the command, the Edit sync with its stress test, the MCP tool, and the GUI. Each milestone's steps are planned in PROGRESS.md when it starts.
-1. **A song, not a loop** (no GUI yet). **Done, 2026-12-17.** Checked at the desk on the test laptop, over FL Studio ASIO: starting from `--new`, Claude built a 64-bar drum and bass song with four tracks, drums among them (`examples/m1-demo`), through the MCP tools while Lee listened, with no glitch heard and no late audio callback, and the stress runs (a drum clip rewritten 20 a second; clips moved and tracks muted 20 a second) played under it with nothing heard but the changes themselves. Lee's and Claude's changes are in one history, and undo works across structural changes; save, load and save again gives byte-identical files, and a crash leaves a recovery copy; each new kind of change to the Edit has a real-time stress test, and all tests pass; a fresh clone builds and passes `Run-Acceptance.ps1`. What it taught is folded into §3.1 (names and sessions), §3.3 (changes during playback go in together, a batch a block, and what a note starting only at its start takes in Tracktion), §4.1 (the project in memory is canonical; limits on all JSON), §4.5 (a save all or nothing, kept saves, the recovery copy), §6.2 and §6.4 (the tool set, and what the demo song's session wanted of it), §6.3 (the bridge never ends on what it's sent; what's read before `hello`), §8.1 and §8.4 (the drum sampler, kits loaded off the message thread, a synthesized kit), and §9 (the master level). Commands for the song's structure: tracks, clips, linked clips, tempo, time signature, each track's volume, pan, mute and solo, seeking and the loop region. Each is synced to the Edit and stress-tested. Also:
+1. **A song, not a loop** (no GUI yet). Commands for the song's structure: tracks, clips, linked clips, tempo, time signature, each track's volume, pan, mute and solo, seeking and the loop region. Each is synced to the Edit and stress-tested. Also:
    - Hocket's drum sampler, with the first kit, so the first multi-track song has drums.
    - Saving (§4.5).
    - MCP tools for all of it.
@@ -650,7 +650,6 @@ Not in v1: an installer, and a public release.
    - Open and save, the prompt for changes made outside Hocket (§6.1), and the recovery copy.
    - Audio settings: device, sample rate, buffer size.
    - Claude's edits appear as they land.
-   - To plan with it, from the demo song's session (`docs/tool-feedback.md`): tools for a song's sections, such as copying some bars across tracks, linked or copied, in one call, and markers to name a section, seek to it and loop it by name.
 3. **Piano roll and MIDI.** A piano roll with a velocity lane; a drag is one undo step (§3.1).
    - Playing and **recording** from a MIDI keyboard.
    - Device changes during playback (§11), which a piano plugged in mid-session makes urgent.
@@ -659,12 +658,10 @@ Not in v1: an installer, and a public release.
 4. **Instruments.** Hocket's synth, which replaces 4OSC, and the full sampler/drum sampler with all three kits (§8.4).
    - `add_device`, `remove_device`, and `set_params` in real units.
    - Device panels, drawn from each device's parameter definitions.
-   - To plan with it, from the demo song's session: a kit's piece names before a track uses it, and what Hocket's synth patch and a kit's pieces sound like, for the model (a patch's waveform and envelope; a piece's pitch and decay).
 5. **Effects and mixer.** EQ, compressor, reverb, delay, filter/saturator (Tracktion stand-ins where they pass, §8.1).
    - The saturator has a hard-clip mode, with its drive in dB, on a track or on the master bus: deliberate clipping (a phonk kick, a clipped master) is a sound people want.
    - Return buses, sends, the master bus, `set_routing`.
    - The mixer view, with meters.
-   - To plan with it, from the demo song's session: levels per track, or over the last pass, not only the output's since play started.
 6. **Automation.** The `.auto` parser and writer with the full set of tests (§4.2), `read_automation` and `write_automation`, automation lanes, and controller lines in `.notes`.
 7. **Audio and recording.** Audio import; audio clips with offset, fades and gain (§4.3); waveforms.
    - Arming a track and recording takes, each entering the history as the person's command (§3.3).
@@ -674,7 +671,6 @@ Not in v1: an installer, and a public release.
    - `render_section`, and export to WAV/FLAC, with seamless loops and stems.
    - The analysis core (§7) and `analyze`.
    - Tracktion's renderer stops every transport, so rendering while someone listens needs a second Edit. Renders wait for the drum kits to load, as `--play`'s start does (§8.1). MCP replies over 30 s need progress notifications or a longer limit.
-   - To plan with it, from the demo song's session: something for the model to listen with, so it can catch a clash or a balance before asking; the analysis core may be it.
 9. **Finishing v1.** `formatVersion` 1 and the published JSON Schema (§4.1), with migrations from then on. Lee and Claude make a complete song in it, start to finish, and fix what that turns up. A fresh-clone acceptance run.
 
 ### 10.2 v1.x
