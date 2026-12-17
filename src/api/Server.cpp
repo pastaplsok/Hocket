@@ -279,6 +279,10 @@ std::string Server::start()
             if (webSocket == nullptr)
                 return;
 
+            // IXWebSocket delivers a Close inside its transport's lock: post;
+            // never close or send on the socket from the callback (DEPENDENCIES.md,
+            // "IXWebSocket: Hocket's fork"). The Open case may: it comes from
+            // connectToSocket, outside that lock.
             webSocket->setOnMessageCallback ([weakConnections, send, largestPassedOn, mostWaiting, socket, id, flags] (const ix::WebSocketMessagePtr& message)
             {
                 switch (message->type)
