@@ -5,7 +5,7 @@
 **SPEC.md is the source of truth** for what we're building and why. Read it before starting work. If a decision changes during implementation, update SPEC.md in the same change — never let code and spec silently disagree.
 
 ## Current phase
-v1 is planned (SPEC.md §10.1, agreed with Lee on 2026-11-06): nine milestones, after Milestone 0's headless proof. Milestone 1, "a song, not a loop", is next and still headless; its steps are in PROGRESS.md, and the records of those done in `docs/history/milestone-1.md`. Plan each later milestone's steps with Lee when it starts.
+v1 is planned (SPEC.md §10.1, agreed with Lee on 2026-11-06): nine milestones, after Milestone 0's headless proof. Milestone 1, "a song, not a loop", is done (2026-12-17; its steps' records are in `docs/history/milestone-1.md`). Milestone 2, "the window", is next: plan its steps with Lee before starting, as for each later milestone.
 
 Read PROGRESS.md at the start of a session; update it at the end of each step (step status, the next step, loose ends).
 
