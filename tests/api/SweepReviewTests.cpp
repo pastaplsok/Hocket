@@ -508,6 +508,35 @@ TEST_CASE ("review #7: only a few connections may wait to say hello at once; mor
     RawClient another (live.server.port());
     CHECK_FALSE (live.runUntil ([&] { return another.refused(); }, 150ms, all ({ &next, &another })));
 }
+
+//==============================================================================
+// Step 11's final runs: review #7's test ended now and then in std::terminate.
+// Its clients close just before the server stops, and IXWebSocket's stop()
+// closed each one from the stopping thread while the client's own thread, its
+// connection ended, emptied the message callback that the close then called:
+// std::bad_function_call out of Server::~Server. About 1 run in 10 of that test.
+
+TEST_CASE ("the server stopped just as its connections end, 200 times: no std::terminate" * doctest::skip())
+{
+    for (int round = 0; round < 200; ++round)
+    {
+        LiveServer live (5s);
+        std::vector<std::unique_ptr<RawClient>> clients;
+
+        for (int i = 0; i < api::maxConnectionsBeforeHello; ++i)
+            clients.push_back (std::make_unique<RawClient> (live.server.port()));
+
+        std::vector<RawClient*> polled;
+
+        for (const auto& client : clients)
+            polled.push_back (client.get());
+
+        REQUIRE (live.runUntil ([&] { return std::ranges::all_of (clients, [] (const auto& c) { return c->open(); }); }, 3s, polled));
+
+        // Their sockets closed, then the server destroyed at once, as review #7 ends.
+        clients.clear();
+    }
+}
 #endif
 
 //==============================================================================
