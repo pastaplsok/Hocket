@@ -74,9 +74,10 @@ namespace
         if (layout == nullptr)
             return "(nothing)";
 
+        const auto state = juce::JSON::parse (layout->getStringAttribute ("state"));
         juce::StringArray on;
 
-        if (const auto* outputs = juce::JSON::parse (layout->getStringAttribute ("state"))["outputs"].getArray())
+        if (const auto* outputs = state["outputs"].getArray())
             for (const auto& output : *outputs)
                 on.add (static_cast<bool> (output["enabled"]) ? "on" : "off");
 
@@ -289,7 +290,7 @@ TEST_CASE ("--play saves a device named in place of the one used last time, once
     CHECK (savedDevice (started) == "ASIO: FL Studio ASIO, 44100 Hz, 1024 samples");
 }
 
-TEST_CASE ("--play naming a device keeps its driver's layout, the outputs turned off there still off" * doctest::should_fail())
+TEST_CASE ("--play naming a device keeps its driver's layout, the outputs turned off there still off")
 {
     // Tracktion keeps a layout of each driver's outputs in Settings.xml: which
     // are on, and how they're paired. Initialised with no device, its list of
@@ -306,6 +307,15 @@ TEST_CASE ("--play naming a device keeps its driver's layout, the outputs turned
     CHECK (started.outputs[1].endsWith (" (off)"));
     CHECK (started.layoutsAfter.at ("Windows Audio") == "on, off");
     CHECK (started.made == Names { "Windows Audio: ASUS Output" });
+
+    // With no device named, Tracktion opens the saved one and makes its list
+    // from the layout itself, as it always has.
+    const auto plain = start ({}, asus.get(), laptop, { { "Windows Audio", secondPairOff } });
+
+    REQUIRE (plain.error.empty());
+    REQUIRE (plain.outputs.size() == 2);
+    CHECK (plain.outputs[1].endsWith (" (off)"));
+    CHECK (plain.layoutsAfter.at ("Windows Audio") == "on, off");
 }
 
 //==============================================================================

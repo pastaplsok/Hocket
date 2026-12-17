@@ -60,6 +60,13 @@ std::string openPlayDevice (tracktion::Engine& engine, PlayStorage& storage, con
     if (const auto error = openStartingDevice (devices, starting); ! error.empty())
         return error;
 
+    // With a device named, Tracktion's list of outputs was made with none open,
+    // so it's empty: made again now from the layout stored for this driver
+    // (which outputs are on, and how they're paired), before its next save
+    // would write the empty one over it (the second cold review). Without one,
+    // the list is already the open device's, and this changes nothing.
+    engine.getDeviceManager().rescanWaveDeviceList();
+
     storage.holdingDeviceSetup = false;
 
     // Then the rate and size asked for by --sample-rate and --buffer-size.
