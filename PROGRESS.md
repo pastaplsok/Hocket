@@ -9,7 +9,7 @@ Planned with Lee on 2026-11-06. What each milestone covers is in SPEC §10.1; ea
 |---|---|---|
 | 0 | Headless proof (SPEC §10.0) | ✅ Done, 2026-11-06. Step record: `git log -- PROGRESS.md` |
 | 1 | A song, not a loop (no GUI yet) | ✅ Done, 2026-12-17. Step records: `docs/history/milestone-1.md` |
-| 2 | The window | Steps approved 2026-12-22, with Lee's changes (below). Next: step 1 |
+| 2 | The window | Steps approved 2026-12-22, with Lee's changes (below). Step 1 planned, waiting for Lee |
 | 3 | Piano roll and MIDI, including MIDI recording | Not started. Needs the desktop's toolchain (Test hardware) |
 | 4 | Instruments: Hocket's synth, the full sampler, all three kits | Not started |
 | 5 | Effects and mixer | Not started |
@@ -23,7 +23,7 @@ Planned with Lee on 2026-11-06. What each milestone covers is in SPEC §10.1; ea
 
 | # | Step | At its end, Lee can | Kind | Loose ends it closes | Status |
 |---|---|---|---|---|---|
-| 1 | One session for both programs | See nothing new: `--play` prints and does what it did. Acceptance runs no longer change the saved audio device | Risky: saving, recovery and the API's start all move | The acceptance runs' own settings folder | Not started |
+| 1 | One session for both programs | See nothing new: `--play` prints and does what it did. Acceptance runs no longer change the saved audio device | Risky: saving, recovery and the API's start all move | The acceptance runs' own settings folder | Planned 2026-12-22, waiting for Lee (its plan is below) |
 | 2 | `hocket.exe`, read-only | Watch `m1-demo` play in a window, and see Claude's edits land and flash | Drawing is routine. Risky: opening the device, and what `hocket-mcp` says | Device opening: a time limit and a way out. Text selection in the output (the log panel) | Not started |
 | 3 | The transport bar | Run the song from the window: play, seek, loop, tempo, master level; undo, redo and save by key | Routine, but for the master level and meter (audio thread) | None | Not started |
 | 4 | A clip's own length | Drag a clip's edge in and back out with its notes intact; ask Claude to trim one | Risky throughout | Dragging a clip shorter than its notes | Not started |
@@ -116,9 +116,97 @@ The script starts `hocket.exe` silently, on a project with its clips emptied, wi
 - **Judging the velocity curve again:** Milestone 3. It needs velocities shown in time with the music, and the piano roll's velocity lane does that. Clips drawn small don't.
 - Everything else marked Milestone 2 is in the table. **Playback stopping when a MIDI or audio device changes** was always Milestone 3's: until then the window says so, and Space starts it again.
 
+## Milestone 2, step 1: one session for both programs
+**The plan, proposed 2026-12-22, waiting for Lee.** What `--play` does between reading its options and its exit report moves out of `src/app/Main.cpp` into a new library, `src/session` (`hocket_session`), which `hocket.exe` will use from step 2. `--play` prints and does what it did, and nothing is built for the window yet.
+
+### The build order
+1. **The settings folder** (routine). `--play --settings-folder <folder>`, added to `Main.cpp` as it stands (decision 1). Both acceptance scripts then play with a settings folder of their own, and `Run-Acceptance.ps1` checks that Lee's `Settings.xml` is byte for byte the same afterwards. It comes first so that the silent runs of the later parts leave Lee's settings alone. CLAUDE.md's "Current phase" is brought up to date with it.
+2. **The comparison** (routine). A script that records what a `--play` does and compares two records (below). Then `--play` is recorded twice before anything moves, and the two must match.
+3. **Opening the project** (risky: saving, recovery, the lock). The library's first half: the options, the lock, finishing an interrupted save, loading, the recovery copy, the bus, and what's kept or removed at exit. `--play` uses it and is compared. Stop with a report.
+4. **Playing it** (risky: the device, what feeds the audio thread, the API's start). The second half: the device, the Edit and its kits, the API, the 50 ms timer. `Main.cpp` keeps the console: usage, printing, the keys, Ctrl+C and the exit report. Compared again. Stop with a report.
+5. **Finishing** (routine). `docs/headless-play.md`, CLAUDE.md, DEPENDENCIES.md (it says the MIDI scan is in `Main.cpp`), the full suite, the acceptance run, the first build against the last (below), and the commit range for `/cold-review`.
+
+### Showing that `--play` didn't change
+**The same silent runs, before and after, compared.** The program from before the move is kept in `scratch\baseline\`, and the script plays the same scenarios with each, on the same project at the same path, over the ASUS output.
+- **What's compared:** every line, in order, and whether it went to stdout or stderr; the exit code; and what's left on disk: every file's text in the project's folder and the recovery folder, the token file gone, the settings folder. Each scenario runs twice, with the two streams in one file for their order, and in two files to tell them apart.
+- **The scenarios that open no device:** files that don't load; a recovery copy left behind (plain `--play` stops and asks); `--recover` with no copy; an interrupted save that can't be finished; another Hocket running; the lock held; a device that isn't there; one that won't open (the Realtek speakers, which refuse on this laptop).
+- **The ones that play, silently:** a session with `--watch`, a bundled kit and a missing one, `hocket-mcp`'s changes and undo, a transaction left open, `S`, `S` refused and then `O`; Ctrl+C with nothing unsaved, with a change unsaved, and while the kit loads; `--recover` and its undo; `--discard-recovery`; `--recover` when the files don't load; the leftovers of a save set aside; and `--play` killed outright.
+- **What it can't compare is listed in the script:** times of day, how long the kit took and the run lasted, process IDs, the project's random ID, and the count of late callbacks. It hides nothing else, and shows those side by side.
+- **It has to be able to fail.** Recording the old program twice shows the list is long enough. CTest tests show it isn't too long: a line changed, moved, missing or on the other stream, another exit code, or a changed file must each be caught.
+
+**What no silent run reaches** (every port in use, the OS giving no random bytes, a device that goes away while playing) is covered in two other ways:
+- A one-off check that every string in the old `--play` code is in the new code, word for word.
+- Tests on the fake drivers. `--play`'s own two messages for playback stopping by itself, and for audio not reaching the device, have no test today, since nothing in `Main.cpp` can be tested. They get one.
+
+**At the end, the first build against the last:** Milestone 1's program (`71a684a`) and the step's final one. The old one has no `--settings-folder`, so this comparison uses Lee's real `Settings.xml`, copied first and put back byte for byte.
+
+**And the numbers:** `hocket-stress`'s answer times and the late callbacks, beside the final runs of 2026-12-17 (0.51, 0.89 and 0.99 ms median, none late).
+
+### The start, in stages
+Today's order, split where the window has to let its message loop run:
+
+| # | Stage | What it does | How long it holds the message thread | What can stop it |
+|---|---|---|---|---|
+| 1 | The program's place | Takes `api.lock`, and looks for another Hocket | A moment | Another Hocket, running or starting |
+| 2 | The project's folder | Finishes an interrupted save, loads, and looks for a recovery copy, with a choice given: none, recover or discard | As long as the files take, up to about half a second for each one another program holds | A save it can't finish; files that don't load; a recovery copy and no choice |
+| 3 | Which device | Makes Tracktion's engine, decides by name, loading no driver, and gives the `Opening ...` line | Making the engine (to be measured) | A named device that isn't there |
+| 4 | Opening it | Opens the device | As long as the driver takes; for ever if it hangs | It won't open |
+| 5 | Settling | Tracktion's first MIDI scan, which needs 100 ms of messages, then the master level | `--play` waits here, as now. The window's loop is running anyway, so it just comes back later | Nothing |
+| 6 | The live project | The bus, `--recover`'s changes as one entry, and the recovery copy's keeper | A moment | The recovered changes being refused |
+| 7 | The Edit and its kits | Builds the Edit; the kits load on their own thread, and the program asks whether they're ready | Building the Edit only | Nothing: a kit that won't load is silent |
+| 8 | The API | The token, the server, the token file | A moment | Every port in use; no random bytes; the file can't be written |
+| 9 | Upkeep | The 50 ms timer, in today's order: playback stopped or stalled, idle clients, `--watch`, the program's own keys, the recovery copy | A moment, but for writing the copy | |
+
+- **Each stage is an object.** The program makes them in order, lets go of them in reverse, and can stop between any two. Closing the window during the start is then what Ctrl+C is to `--play`.
+- **The library never prints, asks, exits, or stops the message loop.** A stage that can't go on returns a reason the program can act on, with `--play`'s message beside it. JUCE's message loop runs only once in a process, so a library that stopped it would end the window.
+- **Stages 3 and 4 are apart** so that the window can draw `Opening ...` before the call that may hang, and so that step 2's time limit (the helper process) goes between them.
+- **Stage 2 can be asked again with another choice, and 3 and 4 with another device,** without starting the program again. Steps 8 and 9's dialogs need that. A test covers both.
+- **A stage needs only what it uses, so the window can take them in its own order.** Stage 6 needs no device, so the song can be on screen while the device opens, or when none will. `--play` keeps today's order.
+- **Stage 1 outlives the project,** so the window can hold it with no project open. What Claude's tools answer then is step 2's change to the API.
+
+**Showing that the shape works, with no window:** a test runs the whole start on fake drivers twice, once as `--play` does, and once from inside a running message loop, a stage at a time from a timer. Both must say the same lines, and in the second the loop must keep running while the kits load. Part 4's report also says how long each stage held the message thread with `m1-demo`, so step 2 knows what the window will feel.
+
+### What the window takes over from the console
+**What's printed.**
+- The library hands over each line marked as information or a problem. `--play` prints them to stdout and stderr as now. The window puts them all in its log panel, with problems marked.
+- What's a state, not an event, the window asks for directly, never reading it out of text: the device, its rate and buffer size, late callbacks, the master level, why playback stopped, whether anything is unsaved.
+- Words that fit only the console ("Ctrl+C quits", "S saves") come from `--play`, not the library. The messages that name `--play --recover` stay as they are: step 2 shows them (agreed), and step 8's prompts replace them.
+
+**What's asked.**
+- **`--recover` and `--discard-recovery`:** stage 2 stops with "there's a recovery copy", and is asked again with the answer. `--play` has the answer from its options, as `hocket.exe` will in step 2. From step 8 it's a prompt: recover it, file it with the kept saves, or don't open the project.
+- **`S` and `O`:** the keys and their wording stay the console's. The window's Ctrl+S (step 3) sends the save command itself. A refused save already returns which files changed outside Hocket, and a token that limits saving over them to those files as they were. Until step 8 the refusal goes in the log; then it's a prompt.
+  - **For step 8's plan:** `O` counts only while the project is as it was when the save was refused. The prompt needs that rule too, since Claude can change the project while it's up.
+- **Ctrl+C:** the program is asked between stages, and at each upkeep tick, whether to stop. For the window, that's closing it.
+
+**What stops the start.**
+
+| Reason | `--play`, as now | The window in step 2 | Later |
+|---|---|---|---|
+| Another Hocket | Says so, exit code 1 | Shows the message; there's nothing to do but close it | |
+| An interrupted save it can't finish, or files that don't load | The same | Shows the message, no project open | Step 8: a choice |
+| A recovery copy | The same | The same; `hocket.exe --recover` takes it | Step 8: a prompt |
+| The device isn't there, or won't open | The same | **Doesn't stop it:** the song is shown, and the window says the device didn't open | Step 9: pick another |
+| The API can't start | The same | Claude's proposal: doesn't stop it, and the window says Claude can't connect. For step 2's plan | |
+| Ctrl+C, or the window closed | From stage 3 on, `stopped before playing`, exit code 0; before that, it ends at once | Closes | |
+
+### For Lee to decide
+1. **The option: `--settings-folder <folder>`.** It holds what `%APPDATA%\Hocket` holds now: the last device, its rate and buffer size, and each driver's output layout. It's made if it isn't there. **It doesn't move the token file, the lock or the recovery copies:** `hocket-mcp` and the next start look for those in one place, and only one Hocket runs at a time. Recommended as described.
+2. **A few minutes at the desk at the end:** `m1-demo` over FL Studio ASIO on the Magni, then Ctrl+C. Every silent run here is over Windows Audio, so nothing else would open an ASIO driver through the moved code. Recommended.
+
+### Claude's own choices (Lee can overrule any)
+- **`--play` goes on waiting as it does now,** rather than starting the way the window will. One way for both would have `--play` handle messages while the kits load, which it doesn't today, and this step changes nothing. The cost: until step 2, only tests on fake drivers start it the window's way.
+- **A pure move.** Anything that looks wrong in the old code goes in the report, and isn't fixed on the way.
+- **The acceptance runs start from a copy of Lee's `Settings.xml`,** not an empty folder. With none, a run that names no device would open the system's default, which at the desk may be the Magni, and one that names a device would be asked for other rates and sizes than now.
+- **The comparison script stays in the repository** (`tools\acceptance`), since most of the later steps change code `--play` shares.
+- **Two stops for Lee, not one** (parts 3 and 4), so that saving and recovery are reported apart from the device and the API.
+- **Ctrl+C while the kit loads is one of the silent scenarios,** over the ASUS output. `Check-CtrlCWhileLoading.ps1` over ASIO stays Lee's to run.
+- **The new tests** (`tests/session`) keep their token file, lock, recovery folder and settings in temporary folders, and use ports from 46360.
+
+**What doesn't change:** the file format, SPEC.md, and the API and its tools. `hocket-mcp` needn't be installed again; the build's API ID is checked to be the same, `fe795549f539afd4`.
+
 ## Where things stand (2026-12-22, written for a fresh session)
 - **Milestone 1 is done** (2026-12-17), the final runs passing at `71a684a`. SPEC §10.1 (v0.36) says how it was checked. Its steps' records, from step 1's plan to step 11's final runs, are in `docs/history/milestone-1.md`, with the step table at the top; the decisions that still bind are in SPEC.md and CLAUDE.md.
-- **Next: Milestone 2, step 1**, one session for both programs. Lee starts it with `/start-step`, which plans its parts first. The steps are approved (2026-12-22, above). SPEC.md changes with each step that changes it, the first being §4.4 in step 4. CLAUDE.md's "Current phase" still says to plan the milestone's steps: update it in step 1.
+- **Next: Milestone 2, step 1**, one session for both programs. Its plan is above, proposed on 2026-12-22 and waiting for Lee's answer: build nothing until Lee has given it. The steps are approved (2026-12-22, above). SPEC.md changes with each step that changes it, the first being §4.4 in step 4. CLAUDE.md's "Current phase" still says to plan the milestone's steps: step 1's first part updates it.
 - **Git:** `main`; no other branches in use.
 - **Built:** `build\vs2026` (Release) from `main` at `71a684a` (IXWebSocket from Hocket's fork, `ac82be30`), every test passing: CTest 26 of 26, the engine's 187 of 187. `build\vs2026-symbols` is stale (its `hocket_api_tests` from before the fork, its `hocket_engine_tests` at `8a6b49d`): rebuild before using it.
 - **Installed:** `hocket-mcp` in `%LOCALAPPDATA%\Hocket\bin`, API build `fe795549f539afd4`, the same as the build's.
