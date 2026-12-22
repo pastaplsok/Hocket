@@ -9,7 +9,7 @@ Planned with Lee on 2026-11-06. What each milestone covers is in SPEC §10.1; ea
 |---|---|---|
 | 0 | Headless proof (SPEC §10.0) | ✅ Done, 2026-11-06. Step record: `git log -- PROGRESS.md` |
 | 1 | A song, not a loop (no GUI yet) | ✅ Done, 2026-12-17. Step records: `docs/history/milestone-1.md` |
-| 2 | The window | Next: its steps to plan with Lee |
+| 2 | The window | Steps proposed 2026-12-22 (below), waiting for Lee's answer |
 | 3 | Piano roll and MIDI, including MIDI recording | Not started. Needs the desktop's toolchain (Test hardware) |
 | 4 | Instruments: Hocket's synth, the full sampler, all three kits | Not started |
 | 5 | Effects and mixer | Not started |
@@ -18,9 +18,92 @@ Planned with Lee on 2026-11-06. What each milestone covers is in SPEC §10.1; ea
 | 8 | Render, export, analysis | Not started |
 | 9 | Finishing v1 | Not started |
 
-## Where things stand (2026-12-17, written for a fresh session)
+## Milestone 2: the window
+**Proposed 2026-12-22, waiting for Lee's answer.** Built from what Lee settled with chat Claude on 2026-12-18. Each step gets its own plan when it starts (`/start-step`); this says what each one is for.
+
+| # | Step | At its end, Lee can | Kind | Loose ends it closes | Status |
+|---|---|---|---|---|---|
+| 1 | One session for both programs | See nothing new: `--play` prints and does what it did. Acceptance runs no longer change the saved audio device | Risky: saving, recovery and the API's start all move | The acceptance runs' own settings folder | Not started |
+| 2 | `hocket.exe`, read-only | Watch `m1-demo` play in a window, and see Claude's edits land and flash | Drawing is routine. Risky: opening the device, and what `hocket-mcp` says | Device opening: a time limit and a way out. Text selection in the output (the log panel) | Not started |
+| 3 | The transport bar | Run the song from the window: play, seek, loop, tempo, master level; undo, redo and save by key | Routine, but for the master level and meter (audio thread) | None | Not started |
+| 4 | A clip's own length | Drag a clip's edge in and back out with its notes intact; ask Claude to trim one | Risky throughout | Dragging a clip shorter than its notes | Not started |
+| 5 | Clips with the mouse | Arrange a song by hand: move, duplicate, link, make unique, add, rename, delete, one clip or many | Routine | None | Not started |
+| 6 | Track headers and the notes panel | Add and mix tracks, and edit a clip's `.notes` text in the window | Routine | None | Not started |
+| 7 | History | See who made each change, and what Claude has under way; undo and redo from the list | Routine | None | Not started |
+| 8 | Files and prompts | Start, open, save, close and recover without a command line | Risky | Saving off the message thread; the interrupted-save choice; logoff and shutdown | Not started |
+| 9 | Settings | Pick the device, rate and buffer size, and set your name | Risky: devices, and chase notes | Chase notes; the saved name; the volume warning, and its FL Studio ASIO wording; a buffer-size hint; a device's listed outputs; a named device opened once, at the size asked for | Not started |
+| 10 | Markers and copying a section | Name a section, seek to it, loop it, and copy it in one go, from the window or through Claude | Risky: the format and the tools. **Moves out if the milestone runs long** | Tools for a song's sections | Not started |
+| 11 | Final runs | Check the list below at the desk | Routine | None | Not started |
+
+**Milestone 2 is done when**, at the desk:
+- `hocket.exe` starts on `m1-demo`, the last project, with the window up before the device opens, and Space plays it over FL Studio ASIO. With the Magni unplugged, the window still comes up, says the device isn't answering, and offers another.
+- While it plays, Lee moves, trims, duplicates and rewrites clips, and Claude changes others. Each change is heard on the next pass with no glitch, and flashes in its author's colour.
+- The history names who made each change, a drag is one entry, and undo and redo work on both Lee's and Claude's.
+- A linked clip dragged shorter and back out plays all its notes again, and the clips linked to it never changed.
+- Saved, closed and opened again, it's the same song. Ended from Task Manager with a change unsaved, the next start offers that change back.
+- A clip file changed in an editor while the project is open brings up a question, and neither version is lost.
+- From the start screen, Lee gets to a new song with a drum track playing without a command line.
+- If step 10 stayed in: a section copied by its marker, in one history entry.
+- `hocket-stress`, both kinds, against the open window: nothing heard but the changes, no late callback, and answer times beside `--play`'s.
+- All tests pass, `--play` still passes `Run-Acceptance.ps1`, and so does a fresh clone.
+
+### Lee's decisions
+1. **Does a clip also get a start within its file now?** Recommended: yes. Trimming the left edge, splitting a clip and copying a section that begins mid-clip all need it, and adding it later would repeat all of step 4: format, rules, sync, stress test and tools. In the Edit it should be cheap: `EditSync` already writes each clip's notes itself, so it would write them that much earlier and leave out the ones before.
+2. **What does dragging a clip out past its file's `@length` do?** Recommended: the file grows by whole bars, empty, enough to hold the new edge. So a new clip can be dragged longer and then written in, as resizing works today. Clips linked to it that played the whole file keep the length they had, so one drag never changes another place in the song. The alternatives: the edge stops at the file's end (then a new clip can't be made longer by hand), or the notes repeat (a feature of its own, and linked duplicates already do that job).
+3. **How is a trim written?** Recommended: `"from": "2.1", "until": "4.3"`, in the positions the file's own lines use, so a model can see which notes play. They're written only on a trimmed clip. A clip with neither plays its whole file and follows it, so `write_clip` with a new `@length` still resizes it, as now.
+4. **What does Rename rename?** Clips have no name today: only an ID, which never changes, and a file. Recommended: an optional `name` in `project.json`, one for each clip, added in step 4 with the other new keys. A clip without one shows its ID. The alternative is to leave Rename out of the menu.
+5. **Do kept saves and revert get a place in the window this milestone?** Recommended: yes, in step 8, as a Saves list beside the history: who, when, the save's name, and Bring back, which is one undoable entry. The commands exist already, and step 8's own prompts put things there that Lee needs to be able to find.
+6. **What does "Don't save" do when closing with unsaved changes?** Recommended: it files the unsaved version with the kept saves, as `--discard-recovery` does. Nothing is lost, and the next start doesn't ask. The alternative is what `--play` does at a clean exit: keep the recovery copy, and ask next time.
+7. **Where do new projects go?** Recommended: `Documents\Hocket\Projects`, beside the `Kits` folder Hocket already looks in. If OneDrive backs up Documents, it backs these up too.
+
+### What Claude would do differently, and why
+- **Editing with the mouse is two steps, 5 and 6.** Clips, track headers and the notes panel together would be by far the biggest step, and each half ends in something usable.
+- **A clip drag is one command, sent at the drop, not a gesture.** It's still one history entry. Sent as it moves, every place along the way would be a real move: heard, refused wherever it crosses another clip, and cutting the clip's sounding note each time, since a moved clip is made again in the Edit. The window draws the drag; the song changes at the drop. Volume, pan and tempo drags do use gesture IDs, and are heard as they move.
+- **The bus's notices need more in them first** (step 2). Today they say what changed, but not who changed it, and nothing announces the history, the transport or a save. Flashing in the author's colour needs the first; the history panel and the transport bar need the rest.
+- **Moving or duplicating a selection needs commands that take several clips** (step 5). Sending the existing ones together checks the project after each, so two clips side by side couldn't move right by a bar: the first would land on the second. The new ones check only the end result. Step 10's section copy uses the same duplicate command.
+- **The first `hocket-stress` run against the window is at the end of step 2**, not only in the final runs. If painting slows the API's answers, that's the time to find out.
+- **The device's time limit is the last part of step 2**, after Lee has seen `m1-demo` play. Until it lands, a driver that hangs freezes the window, as it freezes `--play` now.
+
+### What Lee asked to be told
+- **Claude rewrites a clip while Lee has unapplied text in the notes panel.** Lee's text stays as it is. A line above it says who changed the clip, with the history entry, and Apply waits for one of three choices:
+  - *Apply mine*: replaces Claude's version, which one undo brings back.
+  - *Add my changes to theirs*: puts the notes Lee changed into Claude's version, matching by note as `patch_clip` does, all or none. If both changed the same note, it says which and applies nothing.
+  - *Take theirs*: sets Lee's text aside, and the panel can bring it back until the project closes.
+- **What Claude is told with no project open.** The API is up whenever the window is. Every tool answers with an error: "No project is open in Hocket. Ask the user to open or make one in its window, then try again." There's no tool to open a project: that stays Lee's. With no Hocket running, `hocket-mcp` names `hocket.exe` as well as `--play`.
+- **What opening another project does.** The session ends as if Hocket had closed: any open transaction of Claude's is closed as interrupted, unsaved changes are asked about, and the history, the loop region and the play position start over. The API gets a new token, which `hocket-mcp` already takes as a restart: Claude's next result says the history has started over, and a change based on the old project is refused once. Only the message's wording changes, to cover both cases.
+
+### What each step covers
+1. **One session for both programs.** What `--play` does between reading its options and its exit report moves out of `src/app/Main.cpp` into a library both programs use: the lock, finishing an interrupted save, loading, recovery, the device, kits, the API, and the 50 ms timer. The program using it decides how things are said and asked. One small addition to `--play`: a way to give it another settings folder, which the acceptance script then uses. It comes first because every later step ends in an acceptance run, and each would leave the window opening on the ASUS output at Lee's desk.
+2. **`hocket.exe`, read-only.** `hocket.exe <folder>`, with `--play`'s options until steps 8 and 9 replace them.
+   - The layout, style tokens, ruler, track names, clips with their notes, playhead, scrolling and zooming; the status bar with the late-callback count; the log panel.
+   - The offscreen drawing, as a small program beside `hocket-stress` that takes a project folder and writes a PNG. It uses JUCE's software renderer, so it needs no window or graphics card. PNGs go in `scratch\shots\`, which git already ignores.
+   - Until step 8's prompts exist, whatever stops `--play` (a recovery copy, say) stops the window from opening the project too, and it shows `--play`'s message.
+   - The time limit: JUCE makes an ASIO driver's object on the calling thread and hands it the message thread's window, so opening it on another thread is doubtful. Claude would first try a helper process that opens and closes the device, and is ended if it doesn't answer. Hocket then opens only a device that did.
+3. **The transport bar.** Play and stop, position, loop, tempo, time signature, the master level with its meter and clip light. Clicking and dragging in the ruler. Space, Ctrl+Z, Ctrl+Y, Ctrl+S (a save that's refused says why in the log until step 8). The master level can't change while playing today, and the meter only knows the peak since play started, so both need new audio-thread code.
+4. **A clip's own length**, through every layer:
+   - **Format:** `from`, `until` and `name` (decisions 1 to 4), their canonical form, and round-trip tests. SPEC §4.4, §5.4 and §6.2 change with it.
+   - **Rules:** overlap, the song's end and the 999-bar limit go by what a clip plays, not its file's length. `write_clip` with a longer `@length` has to fit only the clips that follow their file.
+   - **Sync:** the notes a clip doesn't play stay out of the Edit. A stress test trims and restores both edges 20 times a second, including under a held note.
+   - **Tools:** a new `set_clip` for the name and both edges, as `set_track` does for tracks. The overview says which part of the file a trimmed clip plays, and `read_clip` gives the whole text and says the same. `write_clip`'s result says when notes it wrote fall outside what the clip plays.
+   - **The drag:** both edges, with snapping, showing what will and won't play. It's the first mouse edit, so the classes for hit-testing, snapping and drags start here.
+   - **For its own plan to settle:** a note that starts before `from` and runs past it (Claude would leave it silent), and a rewrite that makes the file shorter than a clip's `until` (Claude would have the clip end with the file, and keep its `until` in case the file grows again).
+5. **Clips with the mouse.** Everything in Lee's list for clips, on one clip or a selection. A refused drop shows why. The new commands get sync tests and a stress test.
+6. **Track headers and the notes panel.** Adding a track offers the synth, or the drum sampler with a kit; changing a device's settings waits for Milestone 4.
+7. **History.** Entries with their authors' colours, undone ones shown until a new change clears them, and Claude's open transaction as it grows. The bus doesn't list undone entries today, so it needs to.
+8. **Files and prompts.** The start screen, new, open, recent, save and save with a name, the Saves list, and the prompts for unsaved changes, a recovery copy, files that don't load, an interrupted save, and saving over outside changes.
+   - **Files changed outside Hocket** while a project is open: take them in, as `--watch` does (undoable, and unsaved changes in other files stay), or keep the session's, and the next save asks. Claude would have SPEC §6.1's "reload or merge" say that.
+   - Saves and recovery copies are written off the message thread. At logoff or shutdown, both programs write the recovery copy first.
+9. **Settings.** Finding out a device's rates and sizes loads its driver, so it's done only for the one being set up. Chase notes is a setting of the program's, not the project's, and on by default, as it plays today.
+10. **Markers and copying a section.** Markers in `project.json` and on the ruler; `transport` takes a marker's name to seek or loop. A section that begins or ends mid-clip copies as trimmed linked clips, which is why step 4 comes first.
+11. **Final runs.** Both kinds of `hocket-stress` against `hocket.exe` and then `--play`, on the same project and device, with the window open and repainting. For comparison, `--play` on 2026-12-15 with `m1-demo` playing answered a rewrite in 4.27 ms (median) and 7.60 ms at most. Then the desk list above, the full suite, the acceptance run, and the fresh clone.
+
+### Loose ends marked Milestone 2 but left out
+- **Judging the velocity curve again:** Milestone 3. It needs velocities shown in time with the music, and the piano roll's velocity lane does that. Clips drawn small don't.
+- Everything else marked Milestone 2 is in the table. **Playback stopping when a MIDI or audio device changes** was always Milestone 3's: until then the window says so, and Space starts it again.
+
+## Where things stand (2026-12-22, written for a fresh session)
 - **Milestone 1 is done** (2026-12-17), the final runs passing at `71a684a`. SPEC §10.1 (v0.36) says how it was checked. Its steps' records, from step 1's plan to step 11's final runs, are in `docs/history/milestone-1.md`, with the step table at the top; the decisions that still bind are in SPEC.md and CLAUDE.md.
-- **Next: Milestone 2, "the window"** (SPEC §10.1). Plan its steps with Lee before starting (CLAUDE.md, Current phase; `/start-step` stops to do this when a milestone has no steps yet). Into that plan go the Loose ends marked Milestone 2, and the demo song's wish in SPEC's Milestone 2 entry (tools for a song's sections).
+- **Next: Lee's answer on Milestone 2's steps**, proposed 2026-12-22 (above). Then `/start-step` for step 1. SPEC.md and CLAUDE.md haven't changed for it yet: SPEC changes with each step, the first being §4.4 in step 4.
 - **Git:** `main`; no other branches in use.
 - **Built:** `build\vs2026` (Release) from `main` at `71a684a` (IXWebSocket from Hocket's fork, `ac82be30`), every test passing: CTest 26 of 26, the engine's 187 of 187. `build\vs2026-symbols` is stale (its `hocket_api_tests` from before the fork, its `hocket_engine_tests` at `8a6b49d`): rebuild before using it.
 - **Installed:** `hocket-mcp` in `%LOCALAPPDATA%\Hocket\bin`, API build `fe795549f539afd4`, the same as the build's.
