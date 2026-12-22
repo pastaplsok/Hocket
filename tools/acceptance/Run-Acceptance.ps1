@@ -31,6 +31,9 @@ so it makes no sound. What it checks:
     these results, and tests/acceptance tests it.
 Hearing the changes, and hearing no clicks or gaps, is the part left for a person.
 
+--play keeps its device settings in a folder of the run's own, which starts as a copy of
+%APPDATA%\Hocket\Settings.xml; the last check is that the person's file is as it was.
+
 Each run plays a project in a new folder, so a recovery copy an earlier run left (one that
 crashed with changes unsaved) can never stop its --play: --play only asks about a copy of
 the folder it plays. Copies of earlier runs' projects are cleared away before it starts.
@@ -39,7 +42,7 @@ Run it from a PowerShell window, after building Release:
   powershell -ExecutionPolicy Bypass -File tools\acceptance\Run-Acceptance.ps1 [-Driver ASIO -Device "ASIO4ALL v2"]
 
 .PARAMETER Driver
-Passed to --play, e.g. ASIO. Without it, --play uses the device it used last.
+Passed to --play, e.g. ASIO. Without it, --play uses the device the person used last.
 
 .PARAMETER Device
 Passed to --play, e.g. "ASIO4ALL v2".
@@ -71,6 +74,7 @@ $stress = Join-Path $build 'tools\stress\Release\hocket-stress.exe'
 $engineTests = Join-Path $build 'tests\engine\Release\hocket_engine_tests.exe'
 $tokenFile = Join-Path $env:LOCALAPPDATA 'Hocket\api.json'
 $recoveryFolder = Join-Path $env:LOCALAPPDATA 'Hocket\Recovery'
+$personSettings = Join-Path $env:APPDATA 'Hocket\Settings.xml'
 $results = New-Object System.Collections.Generic.List[object]
 
 . (Join-Path $PSScriptRoot 'AcceptanceChecks.ps1')
@@ -416,6 +420,12 @@ $deviceArguments = ''
 if ($Driver) { $deviceArguments += " --driver `"$Driver`"" }
 if ($Device) { $deviceArguments += " --device `"$Device`"" }
 
+# A settings folder of the run's own, so its device never replaces the person's.
+$settings = Join-Path $work 'settings'
+New-SettingsFolder $settings $personSettings
+$settingsBefore = Get-FileState $personSettings
+$deviceArguments += " --settings-folder `"$settings`""
+
 $playLog = Join-Path $work 'play.log'
 $play = Start-Play "--play `"$project`" --watch --user Lee$deviceArguments" $playLog
 $looping = Wait-Looping $play $playLog
@@ -672,6 +682,10 @@ finally {
     if ($bridge -and -not $bridge.HasExited) { Stop-Bridge (Join-Path $work 'crash-hocket-mcp.stderr.log') | Out-Null }
     if ($crashPlay -and -not $crashPlay.HasExited) { Stop-Play $crashPlay | Out-Null }
 }
+
+#==============================================================================
+# Every --play above has ended, so Tracktion has saved what it was going to.
+Write-Results (Get-SettingsUntouchedResult $settingsBefore (Get-FileState $personSettings) (Test-Path (Join-Path $settings 'Temporary')))
 
 #==============================================================================
 Write-Host ''

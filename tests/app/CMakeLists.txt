@@ -74,6 +74,16 @@ set_tests_properties(hocket_headless_recover_or_discard PROPERTIES
     TIMEOUT 30
     PASS_REGULAR_EXPRESSION "--recover and --discard-recovery don't go together")
 
+# --settings-folder keeps the device settings in a folder of its own, so one
+# that can't be used is refused before anything else, never replaced by the
+# person's own settings.
+add_test(NAME hocket_headless_settings_folder_must_be_a_folder
+    COMMAND hocket_headless --play "${unicode_folder}/nope" --settings-folder "${unicode_folder}/song/project.json")
+set_tests_properties(hocket_headless_settings_folder_must_be_a_folder PROPERTIES
+    FIXTURES_REQUIRED unicode_project
+    TIMEOUT 30
+    PASS_REGULAR_EXPRESSION "--settings-folder: '.*ünï ελλ テスト/song/project.json' can't be used: it's a file, not a folder")
+
 # --new makes an empty project in a new folder (SPEC §4.5), which --check
 # finds valid, and refuses a folder with anything in it. The folder is
 # removed first, so each run makes it afresh.

@@ -17,6 +17,9 @@ Ctrl+C the moment --play prints "Loading kit".
   FAIL          anything else, with --play's log; if the kit couldn't be loaded,
                 saying so, since then nothing was loading for the Ctrl+C.
 
+--play keeps its device settings in a folder of the run's own, starting as a copy
+of the person's, so the device and rate used here don't become theirs.
+
 It opens the audio device, silently: run it at the desk. Run it from a
 PowerShell window, after building Release:
   powershell -ExecutionPolicy Bypass -File tools\acceptance\Check-CtrlCWhileLoading.ps1 [-Driver ASIO -Device "FL Studio ASIO"] [-SampleRate 48000] [-BufferSize 1024]
@@ -53,7 +56,9 @@ foreach ($clip in Get-ChildItem (Join-Path $project 'clips') -Filter '*.notes') 
 
 $playLog = Join-Path $work 'play.log'
 $readyFile = Join-Path $work 'sender-ready.txt'
-$playArguments = "--play `"$project`" --sample-rate $SampleRate"
+$settings = Join-Path $work 'settings'
+New-SettingsFolder $settings (Join-Path $env:APPDATA 'Hocket\Settings.xml')
+$playArguments = "--play `"$project`" --sample-rate $SampleRate --settings-folder `"$settings`""
 if ($BufferSize) { $playArguments += " --buffer-size $BufferSize" }
 if ($Driver) { $playArguments += " --driver `"$Driver`"" }
 if ($Device) { $playArguments += " --device `"$Device`"" }

@@ -74,6 +74,7 @@ namespace
                "       hocket-headless --play <project-folder> [--driver <type>] [--device <name>]\n"
                "                       [--sample-rate <Hz>] [--buffer-size <samples>] [--master-volume <dB>]\n"
                "                       [--watch] [--user <name>] [--recover | --discard-recovery]\n"
+               "                       [--settings-folder <folder>]\n"
                "                                                  play the project on a loop until Ctrl+C\n"
                "       hocket-headless --list-devices [--driver <type>] [--device <name>]\n"
                "                                                  list audio devices by driver type; for a driver\n"
@@ -108,6 +109,9 @@ namespace
                "                            play a project that has one\n"
                "  --discard-recovery        play the files as saved, filing that recovery copy with the project's\n"
                "                            kept saves, so revert can still bring it back\n"
+               "  --settings-folder <folder>  keep the device, sample rate and buffer size for the next run in\n"
+               "                            this folder, made if need be, not in %APPDATA%\\Hocket. The API's\n"
+               "                            token file and the recovery copies stay where they are\n"
                "\n"
                "\n"
                "Keys while --play plays:\n"
@@ -301,7 +305,8 @@ namespace
         bool watch = false;
         std::string user = "user"; // the display name of the person at the DAW (SPEC §3.1)
         hocket::storage::RecoveryChoice recovery = hocket::storage::RecoveryChoice::none;
-        std::string error;         // an option's value that's wrong, and why
+        std::string settingsFolder; // for the device settings, in place of %APPDATA%\Hocket; empty: there
+        std::string error;          // an option's value that's wrong, and why
     };
 
     std::optional<PlayOptions> parsePlayOptions (const std::vector<std::string>& arguments)
@@ -344,6 +349,8 @@ namespace
             }
             else if (arguments[i] == "--user" && hasValue && ! arguments[i + 1].empty())
                 options.user = arguments[++i];
+            else if (arguments[i] == "--settings-folder" && hasValue && ! arguments[i + 1].empty())
+                options.settingsFolder = arguments[++i];
             else if (arguments[i] == "--master-volume" && hasValue)
             {
                 const auto parsed = hocket::units::parse (arguments[++i], hocket::units::volume());
@@ -361,6 +368,32 @@ namespace
             options.error = userNameProblem (options.user);
 
         return options;
+    }
+
+    // The folder --settings-folder names, made if it isn't there, as JUCE has
+    // it; a default juce::File without the option, for %APPDATA%\Hocket. Sets
+    // `error` if it can't be used.
+    juce::File settingsFolder (const std::string& named, std::string& error)
+    {
+        if (named.empty())
+            return {};
+
+        std::error_code problem;
+        const auto folder = std::filesystem::absolute (hocket::pathFromUtf8 (named), problem);
+
+        if (! problem)
+            std::filesystem::create_directories (folder, problem);
+
+        std::error_code ignored;
+
+        if (! std::filesystem::is_directory (folder, ignored))
+        {
+            error = "--settings-folder: '" + named + "' can't be used: "
+                  + (std::filesystem::exists (folder, ignored) ? std::string ("it's a file, not a folder") : "it couldn't be made (" + problem.message() + ")");
+            return {};
+        }
+
+        return juce::File (juce::String::fromUTF8 (hocket::utf8FromPath (folder).c_str()));
     }
 
     // When --play ends, however it ends once the bus has a project: removes the
@@ -531,6 +564,15 @@ namespace
             return 1;
         }
 
+        std::string settingsProblem;
+        const auto settings = settingsFolder (options.settingsFolder, settingsProblem);
+
+        if (! settingsProblem.empty())
+        {
+            std::cerr << settingsProblem << "\n";
+            return 1;
+        }
+
         const auto folder = hocket::pathFromUtf8 (options.folder);
 
         // Clients find the API through the token file, so only one Hocket at a time can serve it.
@@ -656,8 +698,8 @@ namespace
             return true;
         };
 
-        // Tracktion keeps its settings in %APPDATA%\Hocket\Settings.xml.
-        auto storage = std::make_unique<hocket::engine::PlayStorage> ("Hocket");
+        // Tracktion keeps its settings in %APPDATA%\Hocket\Settings.xml, or in --settings-folder.
+        auto storage = std::make_unique<hocket::engine::PlayStorage> ("Hocket", settings);
         auto& playStorage = *storage;
         tracktion::Engine engine { std::move (storage), nullptr, std::make_unique<PlayBehaviour>() };
         auto& devices = engine.getDeviceManager().deviceManager;

@@ -244,6 +244,29 @@ try {
         "FAIL Plays on: Transport: playing *But audio isn't reaching the device*")
     Test-Results 'no transport line' (Get-StillPlayingResult 'Plays on' "there's no Hocket running") @(
         "FAIL Plays on: the overview has no transport line: there's no Hocket running")
+
+    #--------------------------------------------------------------------------
+    # Milestone 2, step 1: a run's own settings folder, and the person's left alone.
+    $person = Join-Path $folder 'person\Settings.xml'
+    New-SettingsFolder (Join-Path $folder 'settings-none') $person
+    Test-Value 'with no settings of the person''s, the run starts with none' (Get-FileState (Join-Path $folder 'settings-none\Settings.xml')) 'none'
+
+    New-Item -ItemType Directory -Path (Split-Path $person) | Out-Null
+    [IO.File]::WriteAllText($person, "<PROPERTIES/>`r`n")
+    $before = Get-FileState $person
+    New-SettingsFolder (Join-Path $folder 'settings-copy') $person
+    $copied = Join-Path $folder 'settings-copy\Settings.xml'
+    Test-Value 'the run starts with a copy of the person''s settings' (Get-FileState $copied) $before
+    [IO.File]::WriteAllText($copied, "<PROPERTIES>the run's</PROPERTIES>`r`n")
+    Test-Value 'the run''s own settings aren''t the person''s' (Get-FileState $person) $before
+
+    $check = "The person's Settings.xml is as it was, --play's own kept in the run's folder"
+    Test-Results 'settings untouched' (Get-SettingsUntouchedResult $before (Get-FileState $person) $true) @("PASS ${check}: byte for byte")
+    Test-Results 'no settings before or after' (Get-SettingsUntouchedResult 'none' 'none' $true) @("PASS ${check}: there was none, and there still is none")
+    [IO.File]::WriteAllText($person, "<PROPERTIES />`r`n")
+    Test-Results 'settings changed' (Get-SettingsUntouchedResult $before (Get-FileState $person) $true) @("FAIL ${check}: it changed during the run")
+    Test-Results 'settings made during the run' (Get-SettingsUntouchedResult 'none' (Get-FileState $person) $true) @("FAIL ${check}: it changed during the run")
+    Test-Results '--play used no folder of the run''s' (Get-SettingsUntouchedResult $before $before $false) @("FAIL ${check}: --play didn't use the run's own settings folder")
 }
 finally {
     Remove-Item -Recurse -Force $folder -ErrorAction SilentlyContinue

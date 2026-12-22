@@ -11,6 +11,42 @@ function New-Check ([string] $Check, [bool] $Passed, [string] $Detail) {
 
 <#
 .SYNOPSIS
+Makes $Folder a settings folder for --play's --settings-folder, starting as a
+copy of the person's Settings.xml ($Person), so a run opens the device they used
+last, or asks the one it names for their rate and size, and never saves over
+theirs. Without one, --play starts as on a machine that never ran it.
+#>
+function New-SettingsFolder ([string] $Folder, [string] $Person) {
+    New-Item -ItemType Directory -Path $Folder | Out-Null
+    if (Test-Path -LiteralPath $Person) { Copy-Item -LiteralPath $Person (Join-Path $Folder 'Settings.xml') }
+}
+
+<#
+.SYNOPSIS
+A file's bytes as a hash, or 'none' if it isn't there.
+#>
+function Get-FileState ([string] $File) {
+    if (Test-Path -LiteralPath $File) { (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash } else { 'none' }
+}
+
+<#
+.SYNOPSIS
+Whether a run left the person's Settings.xml as it was: $Before and $After are
+Get-FileState's. $OwnUsed says whether --play used the run's own folder, going by
+the Temporary folder Tracktion makes in the one it uses: Settings.xml itself is
+only written when something in it changes. If it didn't, an unchanged file proves
+nothing, so that's a failure.
+#>
+function Get-SettingsUntouchedResult ([string] $Before, [string] $After, [bool] $OwnUsed) {
+    $check = "The person's Settings.xml is as it was, --play's own kept in the run's folder"
+
+    if ($Before -cne $After) { New-Check $check $false 'it changed during the run' }
+    elseif (-not $OwnUsed) { New-Check $check $false "--play didn't use the run's own settings folder" }
+    else { New-Check $check $true $(if ($Before -eq 'none') { 'there was none, and there still is none' } else { 'byte for byte' }) }
+}
+
+<#
+.SYNOPSIS
 The results for the end of a --play run: whether it stopped cleanly, and its xruns.
 
 .PARAMETER PlayLog
