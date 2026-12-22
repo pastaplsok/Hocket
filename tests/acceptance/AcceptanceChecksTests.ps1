@@ -267,6 +267,53 @@ try {
     Test-Results 'settings changed' (Get-SettingsUntouchedResult $before (Get-FileState $person) $true) @("FAIL ${check}: it changed during the run")
     Test-Results 'settings made during the run' (Get-SettingsUntouchedResult 'none' (Get-FileState $person) $true) @("FAIL ${check}: it changed during the run")
     Test-Results '--play used no folder of the run''s' (Get-SettingsUntouchedResult $before $before $false) @("FAIL ${check}: --play didn't use the run's own settings folder")
+
+    #--------------------------------------------------------------------------
+    # Compare-Play.ps1's comparison: what can't be the same twice doesn't count,
+    # and anything else does.
+    $id = '0123456789abcdef' * 2
+    $record = [ordered] @{
+        'together.txt' = "Opening Windows Audio: Out ...`r`nLoaded kit 'electronic' in 279 ms`r`nNote: a problem.`r`nanother Hocket is already running (process 123, API on port 46253)`r`n" +
+                         "stopped; this driver doesn't report xruns, and no audio callback took longer than its block; the output was silent; ran 34 s`r`n"
+        'stdout.txt'   = "Opening Windows Audio: Out ...`r`n"
+        'stderr.txt'   = "Note: a problem.`r`n"
+        'left.txt'     = "exit code 0`n== song\.hocket\id`n$id`n== song\.hocket\save.json`n{ `"time`": `"2026-12-22T18:41:05Z`" }`n== song\clips\bass.notes`n@length 2bars`n"
+    }
+
+    function Write-Record ([string] $Name, $Changes = @{}) {
+        $run = Join-Path (Join-Path $folder $Name) 'together\a session'
+        New-Item -ItemType Directory -Path $run | Out-Null
+        foreach ($file in $record.Keys) { if ($Changes[$file] -ne 'gone') { [IO.File]::WriteAllText((Join-Path $run $file), $(if ($Changes[$file]) { $Changes[$file] } else { $record[$file] })) } }
+        Join-Path $folder $Name
+    }
+
+    $before = Write-Record 'record-before'
+    $run = 'together\a session'
+    Test-Results 'the same record' (Compare-PlayRecords $before (Write-Record 'record-same')) @("PASS ${run}: ")
+
+    $after = Write-Record 'record-times' @{
+        'together.txt' = $record['together.txt'].Replace('279 ms', '305 ms').Replace('process 123', 'process 4567').Replace('ran 34 s', 'ran 1 min 2 s').Replace('no audio callback took longer than its block', '2 audio callbacks took longer than their block')
+        'left.txt' = $record['left.txt'].Replace($id, 'f' * 32).Replace('2026-12-22T18:41:05Z', '2026-12-23T09:00:59Z')
+    }
+    Test-Results 'only what can''t be the same twice differs: shown, not counted' (Compare-PlayRecords $before $after) @(
+        "PASS ${run}: ", "NOTE ${run}: before: *in 279 ms*ran 34 s; after: *in 305 ms*2 audio callbacks*ran 1 min 2 s")
+
+    $n = 0
+    foreach ($case in @(
+        @('a line changed', 'together.txt', $record['together.txt'].Replace('silent', 'loud'), "*line 5: before*silent*after*loud*"),
+        @('a line missing', 'together.txt', $record['together.txt'].Replace("Note: a problem.`r`n", ''), "*line 3: before 'Note: a problem.*"),
+        @('two lines the other way round', 'together.txt', "Note: a problem.`r`nOpening Windows Audio: Out ...`r`n", '*line 1: *'),
+        @('a line on the other stream', 'stdout.txt', "Opening Windows Audio: Out ...`r`nNote: a problem.`r`n", 'stdout.txt, line 2: *'),
+        @('another exit code', 'left.txt', $record['left.txt'].Replace('exit code 0', 'exit code 1'), "left.txt, line 1: before 'exit code 0', after 'exit code 1'"),
+        @('a file left with other text', 'left.txt', $record['left.txt'].Replace('2bars', '3bars'), "left.txt, line *: before '@length 2bars', after '@length 3bars'"),
+        @('a line only spaced otherwise', 'stderr.txt', "Note:  a problem.`r`n", 'stderr.txt, line 1: *'),
+        @('an output missing', 'stderr.txt', 'gone', 'stderr.txt is only in the record before'))) {
+        $n++
+        Test-Results "caught: $($case[0])" @(Compare-PlayRecords $before (Write-Record "record-$n" @{ $case[1] = $case[2] }) | Where-Object { $_.Result -ne 'NOTE' }) @("FAIL ${run}: $($case[3])")
+    }
+
+    New-Item -ItemType Directory -Path (Join-Path $folder 'record-empty') | Out-Null
+    Test-Results 'no record to compare with' (Compare-PlayRecords (Join-Path $folder 'record-empty') $before) @('FAIL The records compared: *holds no record')
 }
 finally {
     Remove-Item -Recurse -Force $folder -ErrorAction SilentlyContinue

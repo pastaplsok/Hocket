@@ -47,6 +47,68 @@ function Get-SettingsUntouchedResult ([string] $Before, [string] $After, [bool] 
 
 <#
 .SYNOPSIS
+What Compare-Play.ps1 takes out of a record before comparing: everything that
+can't be the same twice, and nothing else.
+#>
+function Hide-PlayDetails ([string] $Text) {
+    $Text = $Text -replace '\d{4}-\d\d-\d\d[T ]\d\d[:-]\d\d(:\d\d)?Z?', '<time>'                       # times of day: messages, save.json, kept saves' folders
+    $Text = $Text -creplace '(?m)^(Loaded kits? .*) in \d+ ms(\r?)$', '$1 in <n> ms$2'                    # how long the kits took
+    $Text = $Text -creplace '(?m)^(stopped; .*); ran [^;\r\n]*(\r?)$', '$1; ran <time>$2'                # how long it ran
+    $Text = $Text -creplace '(no audio callback took longer than its block|\d+ audio callbacks? took longer than (its|their) block)', '<late callbacks>'
+    $Text = $Text -creplace '\bprocess \d+\b', 'process <n>'                                            # another Hocket's process ID
+    return $Text -creplace '\b[0-9a-f]{32}\b', '<id>'                                                    # random IDs: the project's (.hocket\id), and hocket-mcp's session
+}
+
+<#
+.SYNOPSIS
+Two of Compare-Play.ps1's records, compared: a result for each run recorded, with
+the first line that differs; then, as notes, what was hidden of how it ran.
+#>
+function Compare-PlayRecords ([string] $Before, [string] $After) {
+    $read = {
+        param([string] $Record)
+        $files = @{}
+        $root = (Resolve-Path -LiteralPath $Record).Path
+        Get-ChildItem -LiteralPath $root -Recurse -File -Filter '*.txt' | ForEach-Object { $files[$_.FullName.Substring($root.Length + 1)] = [IO.File]::ReadAllText($_.FullName) }
+        $files
+    }
+    $old = & $read $Before
+    $new = & $read $After
+    $names = @(@($old.Keys) + @($new.Keys) | Sort-Object -Unique)
+
+    if ($old.Count -eq 0) { New-Check 'The records compared' $false "$Before holds no record"; return }
+
+    foreach ($run in $names | Group-Object { Split-Path $_ }) {
+        $difference = $null
+
+        foreach ($name in $run.Group) {
+            $file = Split-Path $name -Leaf
+            if ($null -eq $old[$name]) { $difference = "$file is only in the record after"; break }
+            if ($null -eq $new[$name]) { $difference = "$file is only in the record before"; break }
+
+            $was = Hide-PlayDetails $old[$name]
+            $is = Hide-PlayDetails $new[$name]
+            if ($was -ceq $is) { continue }
+
+            $wasLines = $was -split "`n"
+            $isLines = $is -split "`n"
+            $at = 0
+            while ($at -lt $wasLines.Count -and $at -lt $isLines.Count -and $wasLines[$at] -ceq $isLines[$at]) { $at++ }
+            $difference = "$file, line $($at + 1): before '$($wasLines[$at])', after '$($isLines[$at])'"
+            break
+        }
+
+        New-Check $run.Name ($null -eq $difference) $difference
+
+        foreach ($name in $run.Group | Where-Object { $_ -like '*together.txt' -and $null -ne $old[$_] -and $null -ne $new[$_] }) {
+            $shown = foreach ($text in $old[$name], $new[$name]) { @($text -split "`r?`n" | Where-Object { $_ -cmatch '^(Loaded kits? |stopped; )' }) -join ' / ' }
+            if ($shown[0] -cne $shown[1]) { New-Result $run.Name 'NOTE' "before: $($shown[0]); after: $($shown[1])" }
+        }
+    }
+}
+
+<#
+.SYNOPSIS
 The results for the end of a --play run: whether it stopped cleanly, and its xruns.
 
 .PARAMETER PlayLog

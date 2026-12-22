@@ -110,6 +110,7 @@ Traps found while building Hocket, moved here from PROGRESS.md on 2026-11-27. CL
   - Start it through `cmd /c` with `ProcessStartInfo.CreateNoWindow = true`: a console of its own, no window, output redirected to a file.
   - To stop it, run `tools/acceptance/Send-CtrlC.ps1 <cmd's PID>` in a separate `powershell -File`. It calls `FreeConsole`, `AttachConsole`, `SetConsoleCtrlHandler (null, true)` and `GenerateConsoleCtrlEvent (CTRL_C_EVENT, 0)`. An inline `-Command` script passed through `Start-Process` didn't work.
   - For a silent check, use a copy of the demo with an empty clip, and only ever write empty clips. `Run-Acceptance.ps1` does all of this.
+  - **Run such scripts from the PowerShell tool, not the Bash tool:** a program started from Git Bash inherits "ignore Ctrl+C", so `--play` never hears it, though `Send-CtrlC.ps1` exits with 0, and the script has to kill it (2026-12-22).
   - To press keys in its console (`S`, `O`), run `tools/acceptance/Send-Keys.ps1 <cmd's PID> <keys>` the same way: it attaches to the console and writes key events to its input (`CONIN$`). The keys go to whatever reads the console, which is `--play`: cmd only waits for it.
 - **More Windows PowerShell 5.1 traps** (2026-11-21):
   - `Set-Content -Encoding utf8` and `Out-File -Encoding utf8` write a byte order mark. For source files, write with `[IO.File]::WriteAllText (path, text, (New-Object Text.UTF8Encoding $false))`, or edit from Python.
