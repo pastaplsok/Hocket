@@ -16,7 +16,6 @@
 #include "core/kits/KitCatalog.h"
 #include "core/kits/KitLoads.h"
 #include "core/project/Project.h"
-#include "core/project/Rules.h"
 #include "core/units/Units.h"
 #include "engine/EditSync.h"
 #include "engine/MasterOutput.h"
@@ -24,22 +23,23 @@
 #include "engine/PlaybackDevice.h"
 #include "engine/kits/KitLibrary.h"
 #include "platform/Platform.h"
+#include "session/Instance.h"
+#include "session/LiveProject.h"
+#include "session/OpenedProject.h"
+#include "session/Options.h"
 #include "storage/ProjectFolder.h"
-#include "storage/Recovery.h"
 #include "storage/SaveKeys.h"
 #include "storage/WatchedFolder.h"
 
 #include <tracktion_engine/tracktion_engine.h>
 
-#include <algorithm>
-#include <charconv>
 #include <chrono>
 #include <cmath>
-#include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <iostream>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -124,37 +124,10 @@ namespace
                "%LOCALAPPDATA%\\Hocket\\Recovery, so a crash loses nothing. It's removed once nothing is unsaved.\n";
     }
 
-    // A whole number above zero, or nullopt.
-    std::optional<int> positiveNumber (const std::string& text)
+    // --play's lines: information on stdout, problems on stderr.
+    void print (const hocket::session::Line& line)
     {
-        int value = 0;
-        const auto* end = text.data() + text.size();
-        const auto [next, error] = std::from_chars (text.data(), end, value);
-
-        if (error != std::errc() || next != end || value <= 0)
-            return {};
-
-        return value;
-    }
-
-    // The kits Hocket can play (SPEC §8.4): the bundled ones, in kits\ next to
-    // this program, and the user's own, in Documents\Hocket\Kits.
-    hocket::kits::KitCatalog installedKits()
-    {
-        const auto documents = hocket::platform::documentsFolder();
-        return { hocket::platform::currentProgramFolder() / hocket::pathFromUtf8 ("kits"),
-                 documents ? *documents / hocket::pathFromUtf8 ("Hocket") / hocket::pathFromUtf8 ("Kits") : std::filesystem::path() };
-    }
-
-    // A note for each drums track whose kit can't play, saying why: the
-    // project is still valid (SPEC §8.4), but the track is silent.
-    void reportKits (const hocket::project::Project& project, hocket::kits::KitCatalog& kits)
-    {
-        for (const auto& track : project.tracks)
-            for (const auto& device : track.devices)
-                if (device.type == hocket::project::DeviceType::drumSampler)
-                    if (const auto found = kits.find (device.kit); found.kit == nullptr)
-                        std::cerr << "Note: track " << track.id << " is silent: " << found.problem << ".\n";
+        (line.problem ? std::cerr : std::cout) << line.text << std::endl;
     }
 
     int checkProject (const std::string& folder)
@@ -187,8 +160,11 @@ namespace
 
         std::cout << "\n";
 
-        auto kits = installedKits();
-        reportKits (project, kits);
+        auto kits = hocket::session::Places::ofThisMachine().installedKits();
+
+        for (const auto& line : hocket::session::silentTracks (project, kits))
+            std::cerr << line << "\n";
+
         return 0;
     }
 
@@ -197,20 +173,6 @@ namespace
         std::string folder;
         std::string user = "user";
     };
-
-    // The person's name follows the rules for an author's (SPEC §3.1), as an
-    // API client's does: one line, at most 64 bytes, and not history's words.
-    std::string userNameProblem (const std::string& name)
-    {
-        if (! hocket::project::isAuthorNameText (name, 64))
-            return "--user: a name is one line of text, 1 to 64 bytes, with no space at either end and no control character or invisible one, "
-                   "like a zero-width space, e.g. \"Lee\"";
-
-        if (hocket::commands::isReservedName (name))
-            return "--user: history calls the reader \"you\" and everyone else \"others\", so neither can be a name; use your own, e.g. \"Lee\"";
-
-        return {};
-    }
 
     std::optional<NewOptions> parseNewOptions (const std::vector<std::string>& arguments)
     {
@@ -234,7 +196,7 @@ namespace
     {
         const auto folder = hocket::pathFromUtf8 (options.folder);
 
-        if (const auto problem = userNameProblem (options.user); ! problem.empty())
+        if (const auto problem = hocket::session::userNameProblem (options.user); ! problem.empty())
         {
             std::cerr << problem << "\n";
             return 1;
@@ -297,125 +259,13 @@ namespace
     }
 
     //==============================================================================
-    struct PlayOptions
-    {
-        std::string folder;
-        hocket::engine::DeviceChoice device; // empty and zero: as last time, or the system default
-        double masterVolume = hocket::engine::defaultMasterVolume; // dB (SPEC §9)
-        bool watch = false;
-        std::string user = "user"; // the display name of the person at the DAW (SPEC §3.1)
-        hocket::storage::RecoveryChoice recovery = hocket::storage::RecoveryChoice::none;
-        std::string settingsFolder; // for the device settings, in place of %APPDATA%\Hocket; empty: there
-        std::string error;          // an option's value that's wrong, and why
-    };
-
-    std::optional<PlayOptions> parsePlayOptions (const std::vector<std::string>& arguments)
+    std::optional<hocket::session::Options> parsePlayOptions (const std::vector<std::string>& arguments)
     {
         if (arguments.size() < 3 || arguments[1] != "--play")
             return {};
 
-        PlayOptions options { arguments[2] };
-
-        for (std::size_t i = 3; i < arguments.size(); ++i)
-        {
-            const auto hasValue = i + 1 < arguments.size();
-            const auto number = hasValue ? positiveNumber (arguments[i + 1]) : std::nullopt;
-
-            if (arguments[i] == "--watch")
-                options.watch = true;
-            else if (arguments[i] == "--recover" || arguments[i] == "--discard-recovery")
-            {
-                const auto choice = arguments[i] == "--recover" ? hocket::storage::RecoveryChoice::recover : hocket::storage::RecoveryChoice::discard;
-
-                if (options.recovery != hocket::storage::RecoveryChoice::none && options.recovery != choice && options.error.empty())
-                    options.error = "--recover and --discard-recovery don't go together: --recover plays the recovery copy, --discard-recovery "
-                                    "files it with the kept saves and plays the files as saved. Pick one";
-
-                options.recovery = choice;
-            }
-            else if (arguments[i] == "--driver" && hasValue)
-                options.device.driver = arguments[++i];
-            else if (arguments[i] == "--device" && hasValue)
-                options.device.device = arguments[++i];
-            else if (arguments[i] == "--sample-rate" && number)
-            {
-                options.device.sampleRate = *number;
-                ++i;
-            }
-            else if (arguments[i] == "--buffer-size" && number)
-            {
-                options.device.bufferSize = *number;
-                ++i;
-            }
-            else if (arguments[i] == "--user" && hasValue && ! arguments[i + 1].empty())
-                options.user = arguments[++i];
-            else if (arguments[i] == "--settings-folder" && hasValue && ! arguments[i + 1].empty())
-                options.settingsFolder = arguments[++i];
-            else if (arguments[i] == "--master-volume" && hasValue)
-            {
-                const auto parsed = hocket::units::parse (arguments[++i], hocket::units::volume());
-
-                if (parsed.value)
-                    options.masterVolume = *parsed.value;
-                else if (options.error.empty())
-                    options.error = "--master-volume: " + parsed.error;
-            }
-            else
-                return {};
-        }
-
-        if (options.error.empty())
-            options.error = userNameProblem (options.user);
-
-        return options;
+        return hocket::session::parseOptions (arguments[2], std::span (arguments).subspan (3));
     }
-
-    // The folder --settings-folder names, made if it isn't there, as JUCE has
-    // it; a default juce::File without the option, for %APPDATA%\Hocket. Sets
-    // `error` if it can't be used.
-    juce::File settingsFolder (const std::string& named, std::string& error)
-    {
-        if (named.empty())
-            return {};
-
-        std::error_code problem;
-        const auto folder = std::filesystem::absolute (hocket::pathFromUtf8 (named), problem);
-
-        if (! problem)
-            std::filesystem::create_directories (folder, problem);
-
-        std::error_code ignored;
-
-        if (! std::filesystem::is_directory (folder, ignored))
-        {
-            error = "--settings-folder: '" + named + "' can't be used: "
-                  + (std::filesystem::exists (folder, ignored) ? std::string ("it's a file, not a folder") : "it couldn't be made (" + problem.message() + ")");
-            return {};
-        }
-
-        return juce::File (juce::String::fromUTF8 (hocket::utf8FromPath (folder).c_str()));
-    }
-
-    // When --play ends, however it ends once the bus has a project: removes the
-    // recovery copy if nothing is unsaved, or makes sure it's up to date and
-    // says where it is (SPEC §4.5).
-    struct RecoveryFinish
-    {
-        hocket::storage::RecoveryKeeper& keeper;
-
-        ~RecoveryFinish()
-        {
-            try
-            {
-                if (const auto said = keeper.finish(); ! said.empty())
-                    std::cout << said << std::endl;
-            }
-            catch (const std::exception& error)
-            {
-                std::cerr << "internal error while finishing the recovery copy: " << error.what() << std::endl;
-            }
-        }
-    };
 
     // Deletes the token file when --play ends, unless another instance has replaced it since.
     struct TokenFileGuard
@@ -556,7 +406,7 @@ namespace
         }
     };
 
-    int playProject (const PlayOptions& options)
+    int playProject (const hocket::session::Options& options)
     {
         if (! options.error.empty())
         {
@@ -565,7 +415,7 @@ namespace
         }
 
         std::string settingsProblem;
-        const auto settings = settingsFolder (options.settingsFolder, settingsProblem);
+        const auto settings = hocket::session::settingsFolder (options.settingsFolder, settingsProblem);
 
         if (! settingsProblem.empty())
         {
@@ -573,115 +423,22 @@ namespace
             return 1;
         }
 
-        const auto folder = hocket::pathFromUtf8 (options.folder);
+        // Held until --play ends, and taken before anything on disk changes.
+        const auto instance = hocket::session::Instance::take();
 
-        // Clients find the API through the token file, so only one Hocket at a time can serve it.
-        const auto tokenFile = hocket::api::defaultTokenFilePath();
-
-        if (! tokenFile)
+        if (! instance.instance)
         {
-            std::cerr << "can't find the folder for the API's token file (%LOCALAPPDATA% on Windows)\n";
+            std::cerr << instance.problem << "\n";
             return 1;
         }
 
-        const auto reportRunning = [&tokenFile]
-        {
-            if (const auto running = hocket::api::runningInstance (*tokenFile))
-            {
-                std::cerr << "another Hocket is already running (" << running->program << ", process " << running->processId
-                          << ", API on port " << running->port << "); stop it first\n";
-                return true;
-            }
+        // Stops here, before the device is opened, if the folder's files don't
+        // load, or it has a recovery copy and no --recover or --discard-recovery.
+        const auto opening = hocket::session::openProject (hocket::pathFromUtf8 (options.folder), options.recovery,
+                                                           hocket::session::Places::ofThisMachine(), print);
 
-            return false;
-        };
-
-        // Held until --play ends, so another --play starting now can't also
-        // find none running. Taken first, before anything on disk changes:
-        // no other Hocket can then be saving into the folder, or writing its
-        // recovery copy.
-        std::error_code folderError;
-        std::filesystem::create_directories (tokenFile->parent_path(), folderError);
-        const auto lockFile = hocket::api::instanceLockFile (*tokenFile);
-        const auto instanceLock = hocket::platform::FileLock::acquire (lockFile);
-
-        if (! instanceLock)
-        {
-            if (! reportRunning())
-                std::cerr << "another Hocket is starting (it holds " << hocket::utf8FromPath (lockFile) << "); stop it first\n";
-
+        if (opening.opened == nullptr)
             return 1;
-        }
-
-        // A Hocket without the lock (an older build) still writes the token file.
-        if (reportRunning())
-            return 1;
-
-        // A save a crash interrupted part-way (SPEC §4.5): finished as it
-        // meant, all of it, before the folder is read. One that can't be, or
-        // whose finishing fails part-way, stops --play: a session started on
-        // the folder would be playing, and saving over, half of it.
-        const auto finished = hocket::storage::finishInterruptedSave (folder);
-
-        if (! finished.message.empty())
-            (finished.proceed() ? std::cout : std::cerr) << finished.message << std::endl;
-
-        if (! finished.proceed())
-            return 1;
-
-        // Where saves go (SPEC §4.5), noting each file's stamp as it's read,
-        // so a save never overwrites a change made outside Hocket unasked.
-        // Made before the bus, so it outlives it.
-        auto [loaded, projectFolder] = hocket::storage::ProjectFolder::open (folder);
-
-        for (const auto& error : loaded.errors)
-            std::cerr << hocket::project::formatDiagnostic (error) << "\n";
-
-        // A recovery copy an earlier session left (SPEC §4.5): looked for once
-        // no other Hocket can be writing it. Plain --play stops if it holds
-        // unsaved changes, before opening the device.
-        const auto recoveryFolder = hocket::storage::defaultRecoveryFolder();
-
-        if (! recoveryFolder)
-        {
-            std::cerr << "can't find the folder for recovery copies (%LOCALAPPDATA% on Windows)\n";
-            return 1;
-        }
-
-        hocket::storage::RecoveryCopy recoveryCopy (*recoveryFolder, folder);
-        hocket::storage::RecoveryStart recoveryStart;
-        std::optional<hocket::project::Project> startProject;
-        auto startsUnsaved = false;
-
-        if (loaded.project)
-        {
-            recoveryStart = hocket::storage::startRecovery (recoveryCopy, *projectFolder, *loaded.project, options.recovery);
-            startProject = std::move (loaded.project);
-        }
-        else
-        {
-            // Files that don't load: what there is to go back to, and with
-            // --recover, the recovery copy in their place, unsaved.
-            auto unloadable = hocket::storage::startUnloadable (recoveryCopy, folder, options.recovery);
-            recoveryStart = { unloadable.proceed, std::move (unloadable.message) };
-            startProject = std::move (unloadable.recovered);
-            projectFolder = std::move (unloadable.folder);
-            startsUnsaved = true;
-        }
-
-        if (! recoveryStart.message.empty())
-            (recoveryStart.proceed ? std::cout : std::cerr) << recoveryStart.message << std::endl;
-
-        if (! recoveryStart.proceed)
-            return 1;
-
-        // Kit folders Hocket can't use, then tracks whose kit can't play.
-        auto kits = installedKits();
-
-        for (const auto& problem : kits.problems())
-            std::cerr << "Note: " << problem << "\n";
-
-        reportKits (*startProject, kits);
 
         // From here on, Ctrl+C (or Ctrl+Break, or closing the window) stops
         // --play cleanly. Before play starts, that's at the next place it can
@@ -699,7 +456,8 @@ namespace
         };
 
         // Tracktion keeps its settings in %APPDATA%\Hocket\Settings.xml, or in --settings-folder.
-        auto storage = std::make_unique<hocket::engine::PlayStorage> ("Hocket", settings);
+        auto storage = std::make_unique<hocket::engine::PlayStorage> (
+            "Hocket", settings.empty() ? juce::File() : juce::File (juce::String::fromUTF8 (hocket::utf8FromPath (settings).c_str())));
         auto& playStorage = *storage;
         tracktion::Engine engine { std::move (storage), nullptr, std::make_unique<PlayBehaviour>() };
         auto& devices = engine.getDeviceManager().deviceManager;
@@ -746,35 +504,20 @@ namespace
         if (stoppedBeforePlaying (""))
             return 0;
 
-        // The person at the DAW: one fixed identity, so no session ID (SPEC §3.1).
-        const hocket::commands::Author localUser { options.user };
+        // The bus, --recover's changes and the recovery copy. Ending, it says
+        // what became of unsaved changes, once all below it has gone.
+        const auto started = hocket::session::LiveProject::start (*opening.opened, { options.user }, print);
 
-        hocket::commands::CommandBus bus (std::move (*startProject));
-        bus.setKitCatalog (&kits); // made before the bus, so it outlives it
-        bus.setStorage (&*projectFolder);
-        bus.setOutputMeter (&master); // made before the bus, so it outlives it
-
-        // Started as the recovery copy, since the files don't load: not what's on disk.
-        if (startsUnsaved)
-            bus.markUnsaved();
-
-        // --recover: the copy's changes, as one entry the person can undo,
-        // unsaved, before the Edit is built, so it's built with them.
-        if (recoveryStart.recovered)
+        if (started.project == nullptr)
         {
-            const auto recovered = bus.execute (hocket::commands::ReplaceProject { std::move (*recoveryStart.recovered), recoveryStart.description }, localUser);
-
-            if (! recovered.ok)
-            {
-                std::cerr << "--recover: " << recovered.message << "\n";
-                return 1;
-            }
-
-            std::cout << "Recovered: " << recovered.message << std::endl;
+            std::cerr << started.problem << "\n";
+            return 1;
         }
 
-        hocket::storage::RecoveryKeeper recoveryKeeper (bus, *projectFolder, recoveryCopy, recoveryStart.recovered.has_value() || startsUnsaved);
-        const RecoveryFinish recoveryFinish { recoveryKeeper };
+        auto& bus = started.project->bus();
+        auto& kits = started.project->kits();
+        const auto& localUser = started.project->person();
+        bus.setOutputMeter (&master); // made before the bus, so it outlives it
 
         // The drum samplers' kits load on the library's thread, and play waits
         // for them. Made before the EditSync, whose samplers ask it for kits.
@@ -831,16 +574,17 @@ namespace
             return 1;
         }
 
+        const auto& tokenFile = instance.instance->tokenFile();
         const hocket::api::ApiInfo apiInfo { server.port(), token, hocket::platform::currentProcessId(), hocket::platform::currentProgramName() };
 
-        if (const auto error = hocket::api::writeTokenFile (*tokenFile, apiInfo); ! error.empty())
+        if (const auto error = hocket::api::writeTokenFile (tokenFile, apiInfo); ! error.empty())
         {
             std::cerr << "couldn't write the API's token file: " << error << "\n";
             return 1;
         }
 
-        const TokenFileGuard tokenFileGuard { *tokenFile, apiInfo };
-        std::cout << "API: ws://127.0.0.1:" << server.port() << " (token in " << hocket::utf8FromPath (*tokenFile) << ")\n";
+        const TokenFileGuard tokenFileGuard { tokenFile, apiInfo };
+        std::cout << "API: ws://127.0.0.1:" << server.port() << " (token in " << hocket::utf8FromPath (tokenFile) << ")\n";
 
         const auto played = bus.execute (hocket::commands::Play {}, localUser);
 
@@ -857,7 +601,7 @@ namespace
         const auto playStarted = std::chrono::steady_clock::now();
 
         {
-            PlayLoop loop (bus, sync, playbackDevice, api, server, *projectFolder, recoveryKeeper, options.watch, localUser);
+            PlayLoop loop (bus, sync, playbackDevice, api, server, started.project->folder(), started.project->recovery(), options.watch, localUser);
             juce::MessageManager::getInstance()->runDispatchLoop();
         }
 
