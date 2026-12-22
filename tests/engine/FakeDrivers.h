@@ -59,7 +59,11 @@ namespace hocket::testing
 
             opened = true;
             openings.push_back (getName());
+
+            // Only the channels it has, as real drivers do: Tracktion asks for
+            // up to 512, and JUCE makes a channel for each one reported.
             activeOutputs = outputs;
+            activeOutputs.setRange (offered.outputs.size(), juce::jmax (0, outputs.getHighestBit() + 1 - offered.outputs.size()), false);
 
             if (offered.followsRequests && offered.sampleRates.contains (rate))
                 sampleRate = rate;
@@ -174,6 +178,12 @@ namespace hocket::testing
         void unplug (const juce::String& name)
         {
             std::erase_if (offered, [&name] (const auto& device) { return device.name == name; });
+            callDeviceChangeListeners();
+        }
+
+        void plugIn (const Offered& device)
+        {
+            offered.push_back (device);
             callDeviceChangeListeners();
         }
 

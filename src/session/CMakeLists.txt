@@ -3,6 +3,10 @@
 # (Milestone 2). It never prints, asks, exits or stops the message loop: the
 # program using it decides how things are said and asked.
 add_library(hocket_session STATIC
+    ApiService.cpp
+    ApiService.h
+    AudioOutput.cpp
+    AudioOutput.h
     Instance.cpp
     Instance.h
     Line.h
@@ -11,7 +15,11 @@ add_library(hocket_session STATIC
     OpenedProject.cpp
     OpenedProject.h
     Options.cpp
-    Options.h)
+    Options.h
+    Playback.cpp
+    Playback.h
+    Upkeep.cpp
+    Upkeep.h)
 
 target_link_libraries(hocket_session
     PUBLIC

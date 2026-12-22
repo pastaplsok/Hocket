@@ -33,19 +33,32 @@ void PlayStorage::setXmlProperty (tracktion::SettingID setting, const juce::XmlE
     PropertyStorage::setXmlProperty (setting, xml);
 }
 
+StartingDevice choosePlayDevice (tracktion::Engine& engine, PlayStorage& storage, const DeviceChoice& choice)
+{
+    const auto saved = storage.getXmlProperty (tracktion::SettingID::audio_device_setup);
+    return startingDevice (engine.getDeviceManager().deviceManager, choice, saved.get());
+}
+
+std::string openingLine (const StartingDevice& starting)
+{
+    return "Opening " + starting.description + " ...";
+}
+
 std::string openPlayDevice (tracktion::Engine& engine, PlayStorage& storage, const DeviceChoice& choice,
                             const std::function<void (const std::string&)>& say)
 {
-    auto& devices = engine.getDeviceManager().deviceManager;
-
-    // Which device, found by name without opening any, and said first.
-    const auto saved = storage.getXmlProperty (tracktion::SettingID::audio_device_setup);
-    auto starting = startingDevice (devices, choice, saved.get());
+    auto starting = choosePlayDevice (engine, storage, choice);
 
     if (! starting.error.empty())
         return starting.error;
 
-    say ("Opening " + starting.description + " ...");
+    say (openingLine (starting));
+    return openChosenDevice (engine, storage, starting, choice);
+}
+
+std::string openChosenDevice (tracktion::Engine& engine, PlayStorage& storage, StartingDevice& starting, const DeviceChoice& choice)
+{
+    auto& devices = engine.getDeviceManager().deviceManager;
 
     // With a device named, Tracktion initialises on its driver with no device,
     // which it would save, so its saves of the setup are held until the device

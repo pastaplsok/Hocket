@@ -56,13 +56,18 @@ What -FreshClone clones. Default: this repository's origin.
 
 .PARAMETER SkipTests
 Don't run the tests here (when they've just been run).
+
+.PARAMETER Logs
+A folder to copy the run's logs to at the end, with its results in results.txt: scratch\logs\<part>,
+which git ignores and whoever reads the repository's folder can reach. They stay in the temp folder too.
 #>
 param(
     [string] $Driver,
     [string] $Device,
     [switch] $FreshClone,
     [string] $CloneFrom,
-    [switch] $SkipTests
+    [switch] $SkipTests,
+    [string] $Logs
 )
 
 $ErrorActionPreference = 'Stop'
@@ -76,6 +81,7 @@ $tokenFile = Join-Path $env:LOCALAPPDATA 'Hocket\api.json'
 $recoveryFolder = Join-Path $env:LOCALAPPDATA 'Hocket\Recovery'
 $personSettings = Join-Path $env:APPDATA 'Hocket\Settings.xml'
 $results = New-Object System.Collections.Generic.List[object]
+if ($Logs) { $Logs = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Logs) }
 
 . (Join-Path $PSScriptRoot 'AcceptanceChecks.ps1')
 . (Join-Path $PSScriptRoot 'PlayRuns.ps1')
@@ -530,5 +536,15 @@ Write-Results (Get-SettingsUntouchedResult $settingsBefore (Get-FileState $perso
 Write-Host ''
 $results | Format-Table -AutoSize -Wrap | Out-String -Width 200 | Write-Host
 $failures = @($results | Where-Object { $_.Result -eq 'FAIL' }).Count
-Write-Host $(if ($failures -eq 0) { "All checks passed. Logs: $work" } else { "$failures check(s) failed. Logs: $work" })
+$verdict = if ($failures -eq 0) { 'All checks passed.' } else { "$failures check(s) failed." }
+Write-Host "$verdict Logs: $work"
+
+if ($Logs) {
+    New-Item -ItemType Directory -Force -Path $Logs | Out-Null
+    Copy-Item (Join-Path $work '*.log') $Logs
+    $lines = @($results | ForEach-Object { "[$($_.Result)] $($_.Check)$(if ($_.Detail) { ": $($_.Detail)" })" }) + $verdict
+    [IO.File]::WriteAllLines((Join-Path $Logs 'results.txt'), $lines, $utf8)
+    Write-Host "Copied to $Logs"
+}
+
 exit $(if ($failures -eq 0) { 0 } else { 1 })

@@ -6,37 +6,30 @@
 
 #include "Console.h"
 
-#include "api/Handler.h"
 #include "api/Protocol.h"
-#include "api/Server.h"
-#include "api/TokenFile.h"
 #include "core/Durations.h"
 #include "core/Paths.h"
 #include "core/commands/CommandBus.h"
 #include "core/kits/KitCatalog.h"
-#include "core/kits/KitLoads.h"
 #include "core/project/Project.h"
-#include "core/units/Units.h"
-#include "engine/EditSync.h"
 #include "engine/MasterOutput.h"
-#include "engine/PlayDevice.h"
 #include "engine/PlaybackDevice.h"
-#include "engine/kits/KitLibrary.h"
 #include "platform/Platform.h"
+#include "session/ApiService.h"
+#include "session/AudioOutput.h"
 #include "session/Instance.h"
 #include "session/LiveProject.h"
 #include "session/OpenedProject.h"
 #include "session/Options.h"
+#include "session/Playback.h"
+#include "session/Upkeep.h"
 #include "storage/ProjectFolder.h"
 #include "storage/SaveKeys.h"
-#include "storage/WatchedFolder.h"
 
 #include <tracktion_engine/tracktion_engine.h>
 
 #include <chrono>
-#include <cmath>
 #include <filesystem>
-#include <functional>
 #include <iostream>
 #include <optional>
 #include <span>
@@ -50,18 +43,6 @@ namespace
     // initialised on startup.
     struct ListDevicesBehaviour final : tracktion::EngineBehaviour
     {
-        bool autoInitialiseDeviceManager() override { return false; }
-    };
-
-    // Milestone 0 only plays, so no inputs: opening one can ask for the
-    // microphone. And --play opens its device itself, once it has said which
-    // (step 11, after the demo song): left to itself, Tracktion opens the
-    // device used last time as the Engine is made, before --play can switch
-    // to one named, and an ASIO driver whose device is unplugged can hang
-    // there, before Ctrl+C is heard.
-    struct PlayBehaviour final : tracktion::EngineBehaviour
-    {
-        bool shouldOpenAudioInputByDefault() override { return false; }
         bool autoInitialiseDeviceManager() override { return false; }
     };
 
@@ -267,145 +248,6 @@ namespace
         return hocket::session::parseOptions (arguments[2], std::span (arguments).subspan (3));
     }
 
-    // Deletes the token file when --play ends, unless another instance has replaced it since.
-    struct TokenFileGuard
-    {
-        std::filesystem::path file;
-        hocket::api::ApiInfo info;
-
-        ~TokenFileGuard() { hocket::api::removeTokenFile (file, info); }
-    };
-
-    // Runs on the message thread while --play plays: stops the message loop on
-    // Ctrl+C, says when playback stops by itself, closes API transactions left
-    // idle and connections that never said hello, keeps the recovery copy up
-    // to date, saves when S is pressed, and, with --watch, sends each project
-    // file saved outside Hocket to the bus.
-    class PlayLoop final : private juce::Timer
-    {
-    public:
-        PlayLoop (hocket::commands::CommandBus& commandBus, const hocket::engine::EditSync& editSync,
-                  const hocket::engine::PlaybackDevice& playbackDevice, hocket::api::Handler& apiHandler, hocket::api::Server& apiServer,
-                  hocket::storage::ProjectFolder& projectFolder, hocket::storage::RecoveryKeeper& recoveryKeeper, bool watch,
-                  hocket::commands::Author localUser)
-            : sync (editSync), device (playbackDevice), api (apiHandler), server (apiServer), recovery (recoveryKeeper), saveKeys (commandBus, localUser),
-              deviceWhilePlaying (playbackDevice.description())
-        {
-            if (watch)
-                watched.emplace (commandBus, projectFolder, std::move (localUser));
-
-            startTimer (50);
-        }
-
-        ~PlayLoop() override { stopTimer(); }
-
-    private:
-        const hocket::engine::EditSync& sync;
-        const hocket::engine::PlaybackDevice& device;
-        hocket::api::Handler& api;
-        hocket::api::Server& server;
-        hocket::storage::RecoveryKeeper& recovery;
-        hocket::storage::SaveKeys saveKeys;
-        std::optional<hocket::storage::WatchedFolder> watched;
-        std::string deviceWhilePlaying; // the device's description, as of the last check
-        bool stopReported = false;
-        bool stallReported = false;
-
-        void timerCallback() override
-        {
-            if (hocket::interruptRequested())
-            {
-                stopTimer();
-                juce::MessageManager::getInstance()->stopDispatchLoop();
-                return;
-            }
-
-            // An exception here would end --play, music and all, so it's reported instead.
-            try
-            {
-                reportStopByItself();
-                reportStall();
-                api.checkIdle();
-                server.closeSilentConnections();
-                pollWatcher();
-
-                for (const auto key : hocket::typedKeys())
-                    if (const auto said = saveKeys.press (key))
-                        std::cout << *said << std::endl;
-
-                if (const auto said = recovery.poll())
-                    std::cerr << *said << std::endl;
-            }
-            catch (const std::exception& error)
-            {
-                std::cerr << "internal error: " << error.what() << std::endl;
-            }
-        }
-
-        // Once per stop, so that it isn't taken for silence or a crash. A
-        // change of device is the likely cause, so it says what changed.
-        void reportStopByItself()
-        {
-            if (! sync.stoppedByItself())
-            {
-                stopReported = false;
-                deviceWhilePlaying = device.description();
-                return;
-            }
-
-            if (stopReported)
-                return;
-
-            stopReported = true;
-            const auto now = device.description();
-
-            const auto why = now.empty()                ? std::string ("the audio device closed")
-                           : now != deviceWhilePlaying ? "the audio device changed, and is now " + now
-                                                       : std::string ("most likely Tracktion rebuilt its device lists, as it does when a MIDI or "
-                                                                      "audio device is plugged in, unplugged, or reset by its driver");
-
-            std::cerr << "Playback stopped by itself: " << why << ". An API client's transport play starts it again; Ctrl+C quits."
-                      << std::endl;
-        }
-
-        // Once per stall: the transport plays, but the device has asked for no
-        // audio in about 2 s (SPEC §9), so it isn't taken for silence.
-        void reportStall()
-        {
-            const auto stalled = sync.audioStalledFor();
-
-            if (! stalled)
-            {
-                stallReported = false;
-                return;
-            }
-
-            if (stallReported)
-                return;
-
-            stallReported = true;
-            std::cerr << "Playing, but audio isn't reaching the device: it has asked for none in " << std::lround (*stalled) << " s ("
-                      << (device.description().empty() ? std::string ("no device is open") : device.description())
-                      << "). Unplugged, or its driver stopped? Changes are kept, and play once it asks again; an API client's transport "
-                         "stop and play may get it going; Ctrl+C quits."
-                      << std::endl;
-        }
-
-        void pollWatcher()
-        {
-            if (! watched)
-                return;
-
-            for (const auto& report : watched->poll())
-            {
-                (report.ok ? std::cout : std::cerr) << report.file << ": " << report.message << std::endl;
-
-                if (report.warning)
-                    std::cerr << report.file << ": " << *report.warning << std::endl;
-            }
-        }
-    };
-
     int playProject (const hocket::session::Options& options)
     {
         if (! options.error.empty())
@@ -455,51 +297,26 @@ namespace
             return true;
         };
 
-        // Tracktion keeps its settings in %APPDATA%\Hocket\Settings.xml, or in --settings-folder.
-        auto storage = std::make_unique<hocket::engine::PlayStorage> (
-            "Hocket", settings.empty() ? juce::File() : juce::File (juce::String::fromUTF8 (hocket::utf8FromPath (settings).c_str())));
-        auto& playStorage = *storage;
-        tracktion::Engine engine { std::move (storage), nullptr, std::make_unique<PlayBehaviour>() };
-        auto& devices = engine.getDeviceManager().deviceManager;
-
         // The device named, or the one used last time, or the system default,
         // said before it's opened, so a driver that hangs there shows where.
-        const auto say = [] (const std::string& line) { std::cout << line << std::endl; };
+        // Opening it can't be interrupted.
+        hocket::session::AudioOutput output (settings);
 
-        if (const auto error = hocket::engine::openPlayDevice (engine, playStorage, options.device, say); ! error.empty())
+        if (const auto problem = output.choose (options.device, print); ! problem.empty())
         {
-            std::cerr << error << "\n";
+            std::cerr << problem << "\n";
             return 1;
         }
 
-        if (devices.getCurrentAudioDevice() == nullptr)
+        if (const auto problem = output.open(); ! problem.empty())
         {
-            std::cerr << hocket::engine::noDeviceOpened (devices) << "\n";
+            std::cerr << problem << "\n";
             return 1;
         }
 
-        // Let Tracktion catch up with a device change before the Edit picks its outputs.
-        devices.dispatchPendingMessages();
-        engine.getDeviceManager().dispatchPendingUpdates();
-
-        // Tracktion applies its first MIDI device scan on its 4-second rescan
-        // timer (DeviceManager::initialise replaces the 5 ms one it starts), and
-        // applying it rebuilds every playback context, which stops playback.
-        // So get the scan done now, before there's anything to stop. A Tracktion
-        // bug: every Tracktion update checks whether this is still needed
-        // (DEPENDENCIES.md, "Updating Tracktion").
-        engine.getDeviceManager().rescanMidiDeviceList();
-        juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
-
-        const hocket::engine::PlaybackDevice playbackDevice (devices);
-        std::cout << "Playing on " << playbackDevice.description() << "\n";
-
-        if (const auto warning = playbackDevice.volumeWarning(); ! warning.empty())
-            std::cerr << warning << std::endl;
-
-        // Before anything plays. Declared after the engine, so it's destroyed first.
-        hocket::engine::MasterOutput master (engine.getDeviceManager(), options.masterVolume);
-        std::cout << "Master level " << hocket::units::format (master.volume(), hocket::units::volume()) << " (--master-volume <dB> changes it)\n";
+        output.settle();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (hocket::session::AudioOutput::settlingMs);
+        output.ready (options.masterVolume, print);
 
         if (stoppedBeforePlaying (""))
             return 0;
@@ -514,77 +331,25 @@ namespace
             return 1;
         }
 
-        auto& bus = started.project->bus();
-        auto& kits = started.project->kits();
-        const auto& localUser = started.project->person();
-        bus.setOutputMeter (&master); // made before the bus, so it outlives it
+        // The Edit, and its kits: play waits for them.
+        hocket::session::Playback playback (*started.project, output, print);
 
-        // The drum samplers' kits load on the library's thread, and play waits
-        // for them. Made before the EditSync, whose samplers ask it for kits.
-        // It says when a user kit in use changes on disk, and reloads it.
-        hocket::engine::KitLibrary kitLibrary (kits);
-        kitLibrary.setNotices ([] (const std::string& notice) { std::cout << notice << std::endl; });
-
-        // Said before and after, so a Ctrl+C can be timed to land while they
-        // load (step 8's check, tools/acceptance/Check-CtrlCWhileLoading.ps1).
-        const auto loading = hocket::kits::kitsInUse (bus.project(), kits);
-
-        if (! loading.empty())
-            std::cout << "Loading " << loading << std::endl;
-
-        const auto loadStarted = std::chrono::steady_clock::now();
-        hocket::engine::EditSync sync (engine, bus, &kitLibrary);
-        sync.setNotices ([] (const std::string& notice) { std::cerr << notice << std::endl; });
-
-        while (! kitLibrary.waitUntilIdle (std::chrono::milliseconds (20)))
+        while (! playback.kitsLoaded (std::chrono::milliseconds (20)))
             if (stoppedBeforePlaying (", while the kits were loading"))
                 return 0; // the library lets the kit it's building finish, then drops it
-
-        for (const auto& line : hocket::kits::describeLoads (bus.project(), kits,
-                                                             std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::steady_clock::now() - loadStarted)))
-            (line.problem ? std::cerr : std::cout) << line.text << std::endl;
 
         if (stoppedBeforePlaying (""))
             return 0;
 
-        // The API for MCP clients (SPEC §6.3), with a new token each run.
-        const auto token = hocket::api::makeToken();
+        auto& bus = started.project->bus();
+        const auto& localUser = started.project->person();
+        const auto api = hocket::session::ApiService::start (bus, *instance.instance, options.user, "hocket-headless", print);
 
-        if (token.empty())
+        if (api.api == nullptr)
         {
-            std::cerr << "couldn't get random bytes from the OS for the API's token\n";
+            std::cerr << api.problem << "\n";
             return 1;
         }
-
-        const auto log = [] (const std::string& line) { std::cout << "API: " << line << std::endl; };
-
-        hocket::api::HandlerOptions apiOptions;
-        apiOptions.token = token;
-        apiOptions.serverName = "hocket-headless";
-        apiOptions.localUser = options.user;
-        apiOptions.log = log;
-        hocket::api::Handler api (bus, std::move (apiOptions));
-
-        hocket::api::Server server (api, [] (std::function<void()> function) { juce::MessageManager::callAsync (std::move (function)); },
-                                    { .log = log });
-
-        if (const auto error = server.start(); ! error.empty())
-        {
-            std::cerr << error << "\n";
-            return 1;
-        }
-
-        const auto& tokenFile = instance.instance->tokenFile();
-        const hocket::api::ApiInfo apiInfo { server.port(), token, hocket::platform::currentProcessId(), hocket::platform::currentProgramName() };
-
-        if (const auto error = hocket::api::writeTokenFile (tokenFile, apiInfo); ! error.empty())
-        {
-            std::cerr << "couldn't write the API's token file: " << error << "\n";
-            return 1;
-        }
-
-        const TokenFileGuard tokenFileGuard { tokenFile, apiInfo };
-        std::cout << "API: ws://127.0.0.1:" << server.port() << " (token in " << hocket::utf8FromPath (tokenFile) << ")\n";
 
         const auto played = bus.execute (hocket::commands::Play {}, localUser);
 
@@ -597,15 +362,38 @@ namespace
         std::cout << played.message << (options.watch ? "; saving project.json or a clip file outside Hocket plays the change" : "") << ". "
                   << hocket::storage::SaveKeys::hint << "; Ctrl+C to stop." << std::endl;
 
+        const auto& master = output.master();
+
         // For the exit report's "ran 20 min 31 s": from when playback first started.
         const auto playStarted = std::chrono::steady_clock::now();
 
         {
-            PlayLoop loop (bus, sync, playbackDevice, api, server, started.project->folder(), started.project->recovery(), options.watch, localUser);
+            hocket::storage::SaveKeys saveKeys (bus, localUser);
+
+            const auto ending = []
+            {
+                if (! hocket::interruptRequested())
+                    return false;
+
+                juce::MessageManager::getInstance()->stopDispatchLoop();
+                return true;
+            };
+
+            const auto keys = [&saveKeys]
+            {
+                for (const auto key : hocket::typedKeys())
+                    if (const auto said = saveKeys.press (key))
+                        std::cout << *said << std::endl;
+            };
+
+            const hocket::session::Upkeep upkeep (*started.project, playback, output, *api.api, options.watch,
+                                                  { ending, keys, "An API client's transport play starts it again; Ctrl+C quits.",
+                                                    "an API client's transport stop and play may get it going; Ctrl+C quits." },
+                                                  print);
             juce::MessageManager::getInstance()->runDispatchLoop();
         }
 
-        std::cout << bus.execute (hocket::commands::Stop {}, localUser).message << "; " << playbackDevice.xrunReport() << "; "
+        std::cout << bus.execute (hocket::commands::Stop {}, localUser).message << "; " << output.device().xrunReport() << "; "
                   << hocket::engine::describePeak (master.peak()) << "; ran "
                   << hocket::describeRunTime (std::chrono::duration_cast<std::chrono::seconds> (std::chrono::steady_clock::now() - playStarted))
                   << std::endl;
@@ -635,7 +423,7 @@ int main (int argc, char* argv[])
 
     // Say what went wrong rather than end with no message (e.g. if Tracktion
     // can't create the Edit). Exceptions in the message loop's callbacks are
-    // caught where they run (PlayLoop, the API's Handler and Server).
+    // caught where they run (session::Upkeep, the API's Handler and Server).
     try
     {
         if (arguments.size() == 2 && arguments[1] == "--version")

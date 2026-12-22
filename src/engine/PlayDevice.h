@@ -41,12 +41,24 @@ namespace hocket::engine
         juce::File folder;
     };
 
-    // Opens --play's device on `engine`, whose settings are `storage`: the one
-    // named by --driver or --device, or else the one used last time, or else
-    // the system default (startingDevice), then the sample rate and buffer
-    // size asked for (openDevice). `say` gets "Opening <it> ..." before any
-    // device is opened, so a driver that hangs there shows where. Returns an
-    // error, with nothing more opened; or an empty string.
+    // Which device --play opens on `engine`, whose settings are `storage`: the
+    // one named by --driver or --device, or else the one used last time, or
+    // else the system default (startingDevice). Nothing is opened, and no
+    // driver loaded.
+    StartingDevice choosePlayDevice (tracktion::Engine& engine, PlayStorage& storage, const DeviceChoice& choice);
+
+    // "Opening ASIO: FL Studio ASIO ...", to say before openChosenDevice.
+    std::string openingLine (const StartingDevice& starting);
+
+    // Opens the device choosePlayDevice chose, then the sample rate and buffer
+    // size asked for (openDevice). Returns an error, with nothing more opened;
+    // or an empty string. Apart from the choosing, so that a window can draw
+    // what's being opened before this, which a driver can hang in. `starting`
+    // is used up. After an error, choose again, and open that.
+    std::string openChosenDevice (tracktion::Engine& engine, PlayStorage& storage, StartingDevice& starting, const DeviceChoice& choice);
+
+    // Both, one after the other. `say` gets "Opening <it> ..." before any
+    // device is opened, so a driver that hangs there shows where.
     std::string openPlayDevice (tracktion::Engine& engine, PlayStorage& storage, const DeviceChoice& choice,
                                 const std::function<void (const std::string&)>& say);
 }
